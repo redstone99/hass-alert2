@@ -1,11 +1,20 @@
+import httpx2
+httpx2.alias_httpx()
+
 import os
 import sys
 import re
-import pytest
 from homeassistant.core import (ServiceRegistry)
 if os.environ.get('JTESTDIR'):
     sys.path.insert(0, os.environ['JTESTDIR'])
 from custom_components.alert2.util import (     set_shutting_down, )
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def auto_enable_custom_integrations(enable_custom_integrations):
+    """Enable loading custom integrations in all tests."""
+    yield
 
 #
 # To get debug logging, run with --log-cli-level=DEBUG

@@ -1,4 +1,4 @@
 pytest
 pytest-asyncio
-pytest-homeassistant-custom-component
+pytest-homeassistant
 pytest-mock

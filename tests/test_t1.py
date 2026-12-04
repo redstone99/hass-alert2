@@ -11,7 +11,6 @@ import sys
 import orjson
 import asyncio
 import logging
-import pytest
 import contextlib
 import datetime as rawdt
 import voluptuous as vol
@@ -49,6 +48,8 @@ import homeassistant.helpers.template.render_info as templ_ri
 #from homeassistant.components.telegram_bot.notify import TelegramBotNotifyEntity
 #from homeassistant.components.telegram.notify import TelegramNotificationService
 #from tests.common import MockConfigEntry
+import pytest
+assert False
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_homeassistant_custom_component.ignore_uncaught_exceptions import IGNORE_UNCAUGHT_EXCEPTIONS
 
@@ -5536,7 +5537,6 @@ async def test_notification_data(hass, service_calls):
     await hass.async_block_till_done()
     assert service_calls.isEmpty()
     gad = hass.data[DOMAIN]
-
     t1 = gad.alerts['test']['t1']
     assert t1.last_notified_data == None
     assert hass.states.get('alert2.test_t1').attributes['last_notified_data'] == None
@@ -5545,6 +5545,27 @@ async def test_notification_data(hass, service_calls):
     service_calls.popNotifyEmpty('persistent_notification', 't1: turned on')
     assert t1.last_notified_data == { 'x': 3 }
     assert hass.states.get('alert2.test_t1').attributes['last_notified_data'] == { 'x': 3 }
+
+async def test_entid_change(hass, service_calls):
+    #await setAndWait(hass, "sensor.a", 'off')
+    cfg = { 'alert2' : { 'alerts': [
+        { 'domain':'test', 'name':'t1', 'condition':'{{ alert_entity_id == "alert2.test_t1z" }}' },
+    ]}}
+    assert await async_setup_component(hass, DOMAIN, cfg)
+    await hass.async_start()
+    await hass.async_block_till_done()
+    assert service_calls.isEmpty()
+    gad = hass.data[DOMAIN]
+    t1 = gad.alerts['test']['t1']
+    registry = er.async_get(hass)
+
+    assert registry.async_get('alert2.test_t1')
+    assert t1.entity_id == 'alert2.test_t1'
+    registry.async_update_entity('alert2.test_t1', new_entity_id='alert2.test_t1z')
+
+
+
+
     
 async def skip_test_missing(hass, service_calls):
     # Test how defaults can be overridden on a key-by-key basis
