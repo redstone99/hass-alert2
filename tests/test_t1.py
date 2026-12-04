@@ -5526,6 +5526,25 @@ async def test_frontend3(hass, service_calls, caplog):
     assert service_calls.isEmpty()
     assert 'Registered Lovelace resource' in caplog.text
     
+async def test_notification_data(hass, service_calls):
+    await setAndWait(hass, "sensor.a", 'off')
+    cfg = { 'alert2' : { 'alerts': [
+        { 'domain':'test', 'name':'t1', 'condition':'sensor.a', 'data': { 'x': 3 } },
+    ]}}
+    assert await async_setup_component(hass, DOMAIN, cfg)
+    await hass.async_start()
+    await hass.async_block_till_done()
+    assert service_calls.isEmpty()
+    gad = hass.data[DOMAIN]
+
+    t1 = gad.alerts['test']['t1']
+    assert t1.last_notified_data == None
+    assert hass.states.get('alert2.test_t1').attributes['last_notified_data'] == None
+
+    await setAndWait(hass, "sensor.a", 'on')
+    service_calls.popNotifyEmpty('persistent_notification', 't1: turned on')
+    assert t1.last_notified_data == { 'x': 3 }
+    assert hass.states.get('alert2.test_t1').attributes['last_notified_data'] == { 'x': 3 }
     
 async def skip_test_missing(hass, service_calls):
     # Test how defaults can be overridden on a key-by-key basis
@@ -5552,6 +5571,3 @@ async def skip_test_missing(hass, service_calls):
     #await setAndWait(hass, "sensor.a", 'on')
     #service_calls.popNotifySearch('persistent_notification', 't1', 't1: turned on', extraFields={ 'data': {'a':7}})
     #assert service_calls.isEmpty()
-    
-    
-    
