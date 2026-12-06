@@ -971,7 +971,7 @@ async def test_render_v(hass, service_calls, hass_client, hass_storage):
     rez = await tpost("/api/alert2/renderValue", {'name': 'trigger', 'txt': "[{'trigger':'template','value_template':'{{ true }}'}]" })
     assert rez == { 'rez': [{'platform':'template','value_template':'{{ true }}'}] }
     rez = await tpost("/api/alert2/renderValue", {'name': 'trigger', 'txt': "yes" })
-    assert re.search("'bool' is not .*iterable", rez['error'])
+    assert re.search("expected a mapping", rez['error'])
 
     # trigger_on
     rez = await tpost("/api/alert2/renderValue", {'name': 'trigger_on', 'txt': "[{'platform':'state','entity_id':'sensor.zz'}]" })
@@ -979,7 +979,7 @@ async def test_render_v(hass, service_calls, hass_client, hass_storage):
     rez = await tpost("/api/alert2/renderValue", {'name': 'trigger_on', 'txt': "[{'trigger':'template','value_template':'{{ true }}'}]" })
     assert rez == { 'rez': [{'platform':'template','value_template':'{{ true }}'}] }
     rez = await tpost("/api/alert2/renderValue", {'name': 'trigger_on', 'txt': "yes" })
-    assert re.search("'bool' is not .*iterable", rez['error'])
+    assert re.search("expected a mapping", rez['error'])
     
     # trigger_off
     rez = await tpost("/api/alert2/renderValue", {'name': 'trigger_off', 'txt': "[{'platform':'state','entity_id':'sensor.zz'}]" })
@@ -987,7 +987,7 @@ async def test_render_v(hass, service_calls, hass_client, hass_storage):
     rez = await tpost("/api/alert2/renderValue", {'name': 'trigger_off', 'txt': "[{'trigger':'template','value_template':'{{ true }}'}]" })
     assert rez == { 'rez': [{'platform':'template','value_template':'{{ true }}'}] }
     rez = await tpost("/api/alert2/renderValue", {'name': 'trigger_off', 'txt': "yes" })
-    assert re.search("'bool' is not .*iterable", rez['error'])
+    assert re.search("expected a mapping", rez['error'])
     
     # condition
     rez = await tpost("/api/alert2/renderValue", {'name': 'condition', 'txt': 'on' })
@@ -2285,11 +2285,11 @@ async def test_actions(hass, service_calls, hass_storage, caplog):
     await hass.async_block_till_done()
     assert service_calls.isEmpty()
 
-    logMsg = 'INFO happy'
-    assert logMsg not in caplog.text
+    logMsg = r'INFO[^\n]+happy'
+    assert not re.search(logMsg, caplog.text, flags=re.DOTALL)
     await setAndWait(hass, "sensor.a", 'on')
     service_calls.popNotifyEmpty('persistent_notification', 'd_n1: turned on')
-    assert logMsg in caplog.text
+    assert re.search(logMsg, caplog.text, flags=re.DOTALL)
     
 async def test_conflict(hass, service_calls, hass_storage, hass_client):
     # Was bug where conflicting alert definitions made manageAlert:search to die

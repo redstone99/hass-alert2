@@ -507,7 +507,10 @@ class Alert2Data:
         self.supersedeMgr = SupersedeMgr()
         self.gcTask = None
         self.supersedeNotifyMgr = SupersedeNotifyMgr(self)
-        self.entityIdMap = {} # to detect collisions in slugified domain+name combos
+
+        # to detect collisions in slugified domain+name combos
+        # Only to be indexed by getPreferredEntityId, not the actual alert.entity_id
+        self.entityIdMap = {} 
         # Count of generators evaluated. Resets when config is reloaded
         self.anonymous_generator_count = 0
 
@@ -546,6 +549,7 @@ class Alert2Data:
                 'icon': 'mdi:alert',
                 'persistent_notifier_grouping': 'separate',
                 'reminder_message': None,
+                #'missing_entity_policy': 'no_action',
             },
             # Optional defaults for internal alerts
             'tracked': [
@@ -1106,15 +1110,15 @@ class Alert2Data:
                entRegistry.async_is_registered(anId):
                 _LOGGER.info(f'gcEntityRegistry: Removing unused registry entry for {anId}')
                 entRegistry.async_remove(anId)
-        
-    def domainNameToId(self, domain, name):
-        if domain in self.alerts and name in self.alerts[domain]:
-            return self.alerts[domain][name].entity_id
-        if domain in self.tracked and name in self.tracked[domain]:
-            return self.tracked[domain][name].entity_id
-        if domain == GENERATOR_DOMAIN and name in self.generators:
-            return self.generators[name].entity_id
-        return None
+
+    #def domainNameToId(self, domain, name):
+    #    if domain in self.alerts and name in self.alerts[domain]:
+    #        return self.alerts[domain][name].entity_id
+    #    if domain in self.tracked and name in self.tracked[domain]:
+    #        return self.tracked[domain][name].entity_id
+    #    if domain == GENERATOR_DOMAIN and name in self.generators:
+    #        return self.generators[name].entity_id
+    #    return None
         
     def isSupersededByOn(self, domain, name):
         aset = self.supersedeMgr.supersededBySet(domain, name)

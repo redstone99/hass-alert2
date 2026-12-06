@@ -40,6 +40,10 @@ from aiohttp import web
 from typing import Any
 import pytest
 
+import pytest_homeassistant.components.recorder.common
+
+
+
 @pytest.fixture(autouse=True)
 def set_module_log_level(caplog):
     #caplog.set_level(logging.INFO, logger=None)
@@ -139,7 +143,7 @@ class JTestView(HomeAssistantView):
 # you need to comment out autoSpec=True from the 'with' block except for first two and second to last one.
 # And also set autouse to False in disable_http_server
 #
-async def test_server(recorder_mock, enable_custom_integrations, hass, hass_storage, monkeypatch, hass_access_token):
+async def test_server(recorder_mock, hass, hass_storage, monkeypatch, hass_access_token):
     #async def test_server(recorder_mock, enable_custom_integrations, hass, hass_storage, monkeypatch, hass_access_token):
     cfg = {'alert2': {},
            http.DOMAIN: {http.CONF_SERVER_PORT: 50005}

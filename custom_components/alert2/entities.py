@@ -38,6 +38,7 @@ from .util import (
     gAssertMsg,
     EVENT_ALERT2_CREATE,
     EVENT_ALERT2_DELETE,
+    EVENT_ALERT2_ENTITYID_CHANGE,
     EVENT_ALERT2_FIRE,
     EVENT_ALERT2_ACK,
     EVENT_ALERT2_UNACK,
@@ -81,6 +82,21 @@ def legacyNotifierExists(hass, anotifier):
 def notifierExists(hass, anotifier):
     return newNotifierExists(hass, anotifier) or (legacyNotifierExists(hass, anotifier) is not None)
 
+async def wrappedSendMsg(hass, notifier, args, reportFn):
+    #for count in range(4):
+    _LOGGER.info(f'Start wrappedSendMsg: {args}')
+    try:
+        await hass.services.async_call('notify', 'send_message', args, blocking=True)
+    except ServiceNotFound:
+        # We check has_service and depend on notify in manifest,
+        # so this should never happen.
+        # I think this is impossible with newNotifierExists==True
+        reportFn(True, f'Somehow notify of {notifier} failed with ServiceNotFound. args={args}')
+    except vol.error.MultipleInvalid as err:
+        reportFn(False, f'The new entity-platform notifiers at present support only "message" and "title" parameters. If you want to specify extra parameters like "data", you must use the legacy service-based notifiers.  Actual error:  {err}')
+    _LOGGER.info(f'Done wrappedSendMsg')
+
+
 async def dispatchNotify(hass, notifier, args, reportFn):
     """Send one notification via the new notify-entity mechanism or the legacy
     notify-service mechanism, whichever applies to `notifier`. `args` is copied,
@@ -96,7 +112,8 @@ async def dispatchNotify(hass, notifier, args, reportFn):
     try:
         if newNotifierExists(hass, notifier):
             # Newer entity platform notify.
-            await hass.services.async_call('notify', 'send_message', args)
+            create_background_task(hass, DOMAIN, wrappedSendMsg(hass, notifier, args, reportFn))
+            #await hass.services.async_call('notify', 'send_message', args)
         else:
             # Legacy notify mechanism
             lNotifier = legacyNotifierExists(hass, notifier)
@@ -109,11 +126,6 @@ async def dispatchNotify(hass, notifier, args, reportFn):
         # We check has_service and depend on notify in manifest,
         # so this should never happen.
         reportFn(True, f'Somehow notify of {notifier} failed with ServiceNotFound. args={args}')
-    except vol.error.MultipleInvalid as err:
-        if newNotifierExists(hass, notifier):
-            reportFn(False, f'The new entity-platform notifiers at present support only "message" and "title" parameters. If you want to specify extra parameters like "data", you must use the legacy service-based notifiers.  Actual error:  {err}')
-        else:
-            raise
 
 class ThresholdExeeded(Enum):
     Init = 1
@@ -350,22 +362,45 @@ class TriggerCond:
         self.triggerConf = triggerConf
         self.condTempl = condTempl
         self.detach_trigger = None
+        self.trigger_reattaching = False
         
     def shutdown(self):
         if self.detach_trigger:
             self.detach_trigger()
             self.detach_trigger = None
+    def entity_id_changed(self, old_entity_id):
+        # The challenge here is that we need to shutdown and then startWatching, but startWatching is async,
+        # and so it's possible we get a second call to entity_id_changed while startWatching is running.
+        #
+        # If entity_id changes while we're reattaching trigger, don't start a second task
+        # Or if startWatching hasn't even been called yet (detach_trigger is None), nothing to reattach.
+        if self.trigger_reattaching == True or self.detach_trigger is None:
+            return
+        self.trigger_reattaching = True
+        create_task(self.hass, DOMAIN, self.reattach_trigger())
+    async def reattach_trigger(self):
+        while True:
+            if self.detach_trigger is None:
+                # Someone external to us called shutdown.  Bail
+                break
+            self.shutdown()
+            entity_id = self.parentEnt.entity_id  # The entity id we want to attach under
+            _LOGGER.info(f'reattaching trigger for ent {self.parentEnt.name}')
+            await self.startWatching()
+            if self.parentEnt.entity_id == entity_id:
+                # Success
+                break
+            # Renamed again while attaching, attach once more
+            self.shutdown()
+        self.trigger_reattaching = False
+        return
             
     async def startWatching(self):
         def log_cb(level: int, msg: str, **kwargs: Any) -> None:
             _LOGGER.log(level, "%s %s", self.fullName, msg, **kwargs)
-        # TODO - support triggering on HA start, like components/automation/__init__.py:async_enable does
+        # TODO - support triggering on HA start, like components/automation/entity.py:async_enable does
         #
-        # I think home_assistant_start is something about the event when HA starts. I think it's just
-        # used by triggers on the homeassistant itself, like when it starts up or shuts down.  I'm a bit fuzzy on this,
-        # but it seems not applicable to our use case.
-        home_assistant_start = False # TODO - supp
-        # A chunk of this is based on homeassistant/components/automation/__init__.py::_async_attach_triggers
+        # A chunk of this is based on homeassistant/components/automation/entity.py::_async_attach_triggers
         this = None
         if state := self.hass.states.get(self.parentEnt.entity_id):
             this = state.as_dict()
@@ -504,6 +539,9 @@ class Tracker:
         # entity_id is the entity who'se state change triggered the template update
         entity_id = event and event.data["entity_id"]
         _LOGGER.debug(f'{self.fullName} template result cb for entity_id={entity_id} parent_entity_id={self.parentEnt.entity_id}')
+        tentities = self.trackerInfo.listeners.get("entities", set())
+        #_LOGGER.info(f'     ------- tracker _result_cb with entities = {tentities}')
+        
         # componnents/template/template_entity.py does some simple cycle detetion, which makes sense
         # for a TemplateEntity, but it's of less value for Alert2 entitites.
         #if entity_id and entity_id == self.parentEnt.entity_id:
@@ -659,7 +697,18 @@ class AlertCommon(Entity):
         self.hass.bus.async_fire(EVENT_ALERT2_DELETE, { 'entity_id': self.entity_id,
                                                          'domain': self.alDomain,
                                                          'name': self.alName })
+    @callback
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        super().async_entity_id_changed(old_entity_id)
+        # write state early (it gets written after the callback) in case a subclass needs it.
+        # Not sure this is necessary
+        self.async_write_ha_state() 
+        payload = {"domain": self.alDomain, "name": self.alName}
+        self.hass.bus.async_fire(EVENT_ALERT2_ENTITYID_CHANGE, {"entity_id": self.entity_id,
+                                                                'old_entity_id': old_entity_id,
+                                                                **payload})
 
+        
 # cfgElem is YAML element of 'supersedes'
 # returns pair of ( errStr_or_none, result ).  result can be either list of dict, or a single dict (if template).
 # if a single dict, it gets converted to list of dict when the generator-produced config is validated.
@@ -748,7 +797,7 @@ class AlertGenerator(AlertCommon, SensorEntity):
         # "name" here is overloaded. There's the 'name' from the domain+name specified in an alert config
         # then there's the 'name' that is the HA entity's name property.
         # Here we're using the entity name
-        self.idEntityMap = {} # Map from entity_id -> ent
+        self.idEntityMap = {} # Map from entity_id -> ent.  Indexed by getPreferredEntityId
         self._purgeRegistry = False
         
     def setRegistryPurge(self):
@@ -764,6 +813,10 @@ class AlertGenerator(AlertCommon, SensorEntity):
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
         await self.addedToHassDone()
+    @callback
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        super().async_entity_id_changed(old_entity_id)
+
     async def startWatching(self):
         #await super().startWatching()  - parent class has no startWatching
         self.tracker.startWatching()
@@ -792,7 +845,7 @@ class AlertGenerator(AlertCommon, SensorEntity):
         
         # Now see if entities are added or deleted
         needWrite = False
-        currIdNameMap = {} # map of entity_id -> elem
+        currIdNameMap = {} # map of entity_id -> elem, indexed by getPreferredEntityId
         sawError = False
         prevDomainName = None
         for idx, elem in enumerate(alist):
@@ -1044,6 +1097,7 @@ class AlertBase(AlertCommon, RestoreEntity):
         self._title_template = config['title'] if 'title' in config else None
         self._target_template = config['target'] if 'target' in config else None
         self._data = getField('data', config, defaultCfg)
+        #self._missing_entity_policy = getField('missing_entity_policy', config, defaultCfg)
         #self._done_data = getField('done_data', config, defaultCfg)
         
         # Added on Aug 24, 2025 for v1.16. Remove with next version
@@ -1094,6 +1148,7 @@ class AlertBase(AlertCommon, RestoreEntity):
         self.last_fired_time = None
         self.last_fired_message = None
         self.last_ack_time = None
+        self.last_notified_data = None
         self.fires_since_last_notify = 0  # or since last ack
         # enabled, disabled, or snooze unti time
         self.notification_control = NOTIFICATIONS_ENABLED
@@ -1162,6 +1217,9 @@ class AlertBase(AlertCommon, RestoreEntity):
                 tdate = dt.parse_datetime(last_state.attributes['last_tried_notify_time'])
                 if not self.last_tried_notify_time or tdate > self.last_tried_notify_time:
                     self.last_tried_notify_time = tdate
+            # This elif clause is only to cover the single restart when a user upgrades to an Alert2
+            # that persists last_tried_notify_time correctly.
+            # TODO - remove this clause after a while.
             elif self.last_notified_time and not self.last_tried_notify_time:
                 self.last_tried_notify_time = self.last_notified_time
             if 'last_fired_time' in last_state.attributes and last_state.attributes['last_fired_time']:
@@ -1181,6 +1239,8 @@ class AlertBase(AlertCommon, RestoreEntity):
                 tdate = dt.parse_datetime(last_state.attributes['last_ack_time'])
                 if not self.last_ack_time or tdate > self.last_ack_time:
                     self.last_ack_time = tdate
+            if 'last_notified_data' in last_state.attributes and last_state.attributes['last_notified_data']:
+                self.last_notified_data = last_state.attributes['last_notified_data']
             # If notification_control is set after startup but before async_added_to_hass
             # is called, then we'll overwrite it here.  TODO - improve this logic
             if 'notification_control' in last_state.attributes:
@@ -1192,7 +1252,17 @@ class AlertBase(AlertCommon, RestoreEntity):
                         self.notification_control = dt.parse_datetime(val)
         self.extraVariables.update({ 'alert_entity_id': self.entity_id })
         # child class calls addedToHassDone
-                        
+        
+    @callback
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        super().async_entity_id_changed(old_entity_id)  # writes the state
+        # Shared by reference with the trackers, triggers, notifications and the UI
+        self.extraVariables["alert_entity_id"] = self.entity_id
+        if self.friendlyNameTracker:
+            self.friendlyNameTracker.refresh()
+        # So display_msg can update
+        self.alertData.uiMgr.displayMsgWsMgr.entity_id_changed(self.alDomain, self.alName)
+        
     async def async_update(self) -> None:
         await super().async_update()
         if self.friendlyNameTracker:
@@ -1213,6 +1283,7 @@ class AlertBase(AlertCommon, RestoreEntity):
             'last_tried_notify_time': self.last_tried_notify_time,
             'last_fired_time': self.last_fired_time,
             'last_fired_message': self.last_fired_message,
+            'last_notified_data': self.last_notified_data,
             'last_ack_time': self.last_ack_time,
             'is_acked': self.is_acked(),
             'ack_required': self._ack_required,
@@ -1698,6 +1769,8 @@ class AlertBase(AlertCommon, RestoreEntity):
                     args['data'] = nDict
             if extra_data is not None:
                 args['data'] = (args['data'] if 'data' in args else {}) | extra_data
+            if 'data' in args:
+                self.last_notified_data = args['data']
             if self._target_template is not None:
                 try:
                     args['target'] = self._target_template.async_render(variables=notificationVars, parse_result=False)
@@ -1823,6 +1896,11 @@ class EventAlert(AlertBase):
         await super().async_added_to_hass()
         await self.lateInit()
         await self.addedToHassDone()
+    @callback
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        super().async_entity_id_changed(old_entity_id)
+        if self.triggerCond:
+            self.triggerCond.entity_id_changed(old_entity_id)
                     
     @property
     def state(self) -> str:
@@ -2166,7 +2244,27 @@ class ConditionAlert(AlertBase):
         
         self.added_to_hass_called = True
         await self.addedToHassDone()
+    @callback
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        super().async_entity_id_changed(old_entity_id)
+        self.condValTracker.refresh()
+        if self.delayOnSecsTracker:
+            self.delayOnSecsTracker.refresh()
+        if isinstance(self.onTracker, Tracker):
+            self.onTracker.refresh()
+        elif isinstance(self.onTracker, TriggerCond):
+            self.onTracker.entity_id_changed(old_entity_id)
+        if isinstance(self.offTracker, Tracker):
+            self.offTracker.refresh()
+        elif isinstance(self.offTracker, TriggerCond):
+            self.offTracker.entity_id_changed(old_entity_id)
+    async def async_update(self) -> None:
+        await super().async_update()
+        self.condValTracker.refresh() # I think async_update can't happen before lateInit()
+        if self.delayOnSecsTracker:
+            self.delayOnSecsTracker.refresh()
 
+        
     async def startWatching(self):
         await super().startWatching()
         self.condValTracker.startWatching()
@@ -2183,11 +2281,6 @@ class ConditionAlert(AlertBase):
         if self.delayOnSecsTracker:
             self.delayOnSecsTracker.startWatching()
         self.reminder_check() #???
-    async def async_update(self) -> None:
-        await super().async_update()
-        self.condValTracker.refresh() # I think async_update can't happen before lateInit()
-        if self.delayOnSecsTracker:
-            self.delayOnSecsTracker.refresh()
         
     async def dodelay(self, secs):
         await asyncio.sleep(secs)

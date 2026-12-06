@@ -1,5 +1,5 @@
-import httpx2
-httpx2.alias_httpx()
+#import httpx2
+#httpx2.alias_httpx()
 
 import os
 import sys
@@ -11,10 +11,10 @@ from custom_components.alert2.util import (     set_shutting_down, )
 import pytest
 
 
-@pytest.fixture(autouse=True)
-def auto_enable_custom_integrations(enable_custom_integrations):
-    """Enable loading custom integrations in all tests."""
-    yield
+#@pytest.fixture(autouse=True)
+#def auto_enable_custom_integrations(enable_custom_integrations):
+#    """Enable loading custom integrations in all tests."""
+#    yield
 
 #
 # To get debug logging, run with --log-cli-level=DEBUG

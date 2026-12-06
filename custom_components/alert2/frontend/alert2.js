@@ -1,7 +1,7 @@
 // VERSION is machine-read, so the following line must not be changed without also
 // changing alert2/binary_sensor.py::getUiVersion
 const VERSION = '1.23';
-const INTERNAL_VERSION = 165;
+const INTERNAL_VERSION = 170;
 const VERSION_STR = `v${VERSION} (internal version ${INTERNAL_VERSION})`;
 console.log(`alert2.js ${VERSION_STR}. HA frontend version ${window.frontendVersion}`);
 
@@ -33,6 +33,7 @@ const css = LitElement.prototype.css;
 
 function checkJsUpgradeAlert(hass) {
     let mObj = hass.states['binary_sensor.alert2_ha_startup_done'];
+    if (!mObj) { return ''; } // this happens when HA is restarting
     const serverJsVersion = Object.hasOwn(mObj.attributes, 'js_version') ? mObj.attributes.js_version : 'unknown';
     return (serverJsVersion !== VERSION) ? html`<ha-alert class="oldversion" alert-type=${"warning"}>New Alert2 frontend version available.  Reload card (${serverJsVersion} vs ${VERSION})</ha-alert>` : '';
 }
@@ -2066,12 +2067,12 @@ class MoreInfoAlert2 extends LitElement {
                       <div style="margin-bottom: -1.3em;">
                           ${haInput}
                           <div style="display:flex;align-items:center;margin-top:0em;margin-left:1em;">
-                              <ha-formfield>
-                                  <ha-checkbox .checked=${this._snooze_includes_ack}
-                                                @change=${this._snooze_ack_toggle} .label=${"happy"}
-                                                ></ha-checkbox>
-                                  <ha-formfield-label slot="label">Ack once now</ha-formfield-label>
-                              </ha-formfield>
+                              <ha-selector .hass=${this.hass}
+                                .selector=${{ boolean: {} }}
+                                .value=${this._snooze_includes_ack}
+                                .label=${"Ack once now"}
+                                .required=${false}
+                                @value-changed=${this._snooze_ack_toggle2}></ha-selector>
                           </div>
                       </div>
                   </div>
@@ -2205,6 +2206,12 @@ class MoreInfoAlert2 extends LitElement {
 
     _snooze_ack_toggle(ev) {
         let isChecked = ev.target.checked;
+        console.log('_snooze_ack_toggle', isChecked);
+        this._snooze_includes_ack = isChecked;
+    }
+    _snooze_ack_toggle2(ev) {
+        let isChecked = ev.detail.value;
+        console.log('_snooze_ack_toggle2', isChecked);
         this._snooze_includes_ack = isChecked;
     }
     _selectorValueChanged(ev) {

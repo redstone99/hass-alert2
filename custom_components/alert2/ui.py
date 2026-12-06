@@ -500,6 +500,12 @@ class DisplayMsgSocketMgr:
                     asub['tracker'].shutdown()
         self.allSubscriptions = {}
 
+    def entity_id_changed(self, domain, name):
+        if domain in self.allSubscriptions:
+            if name in self.allSubscriptions[domain]:
+                asub = self.allSubscriptions[domain][name]
+                asub['tracker'].refresh()
+        
     def reloadSingleIfExists(self, domain, name):
         #_LOGGER.warning(f'reloadSingleIfExists {domain} {name}')
         self.hass.verify_event_loop_thread(f'checking loop thread in DisplayMsgSocketMgr::reloadSingleIfExists')

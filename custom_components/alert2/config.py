@@ -284,6 +284,7 @@ DEFAULTS_SCHEMA = vol.Schema({
                                                           PersistantNotificationHelper.CollapseAndDismiss,
                                                           msg=f'must be one of "{PersistantNotificationHelper.Separate}", "{PersistantNotificationHelper.Collapse}" or "{PersistantNotificationHelper.CollapseAndDismiss}"'),
     vol.Optional('reminder_message'): vol.Any(None, cv.template),
+    #vol.Optional('missing_entity_policy'): vol.Any('no_action', 'fire_this_alert', 'fire_domain')
 })
 DEFAULTS_SCHEMA_INTERNAL = DEFAULTS_SCHEMA.extend({
     vol.Optional('data'): vol.Any(jDictTemplate, [ jDictTemplate ]),
@@ -312,6 +313,7 @@ SINGLE_TRACKED_SCHEMA_PRE_NAME = vol.Schema({
     vol.Optional('ack_required'): cv.boolean,
     vol.Optional('ack_reminder_message'): cv.template,
     vol.Optional('reminder_frequency_mins'): vol.All(cv.ensure_list, [vol.Coerce(float)], [vol.Range(min=0.01)]),
+    #vol.Optional('missing_entity_policy'): vol.Any('no_action', 'fire_this_alert', 'fire_domain')
 })
 
 DOMAIN_NAME_DICT = {
