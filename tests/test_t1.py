@@ -49,9 +49,8 @@ import homeassistant.helpers.template.render_info as templ_ri
 #from homeassistant.components.telegram.notify import TelegramNotificationService
 #from tests.common import MockConfigEntry
 import pytest
-assert False
-from pytest_homeassistant_custom_component.common import MockConfigEntry
-from pytest_homeassistant_custom_component.ignore_uncaught_exceptions import IGNORE_UNCAUGHT_EXCEPTIONS
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.ignore_uncaught_exceptions import IGNORE_UNCAUGHT_EXCEPTIONS
 
 from unittest.mock import patch
 
@@ -5550,10 +5549,18 @@ async def test_entid_change(hass, service_calls):
     #await setAndWait(hass, "sensor.a", 'off')
     cfg = { 'alert2' : { 'alerts': [
         { 'domain':'test', 'name':'t1', 'condition':'{{ alert_entity_id == "alert2.test_t1z" }}' },
+        { 'domain':'test', 'name':'t2', 'condition':'on', 'delay_on_secs': '{{ 0 if (alert_entity_id == "alert2.test_t2z") else 5 }}' },
+        { 'domain':'test', 'name':'t3', 'condition_on': '{{ alert_entity_id == "alert2.test_t3z" }}', 'manual_off': True },
+        { 'domain':'test', 'name':'t4', 'condition_on': True, 'condition_off':'{{ alert_entity_id == "alert2.test_t4z" }}' },
+        { 'domain':'test', 'name':'t5', 'condition': 'off', 'friendly_name':'{{ "aa" if (alert_entity_id == "alert2.test_t5z") else "bb" }}' },
+        #{ 'domain':'test', 'name':'{{genElem}}', 'condition': 'off', 'generator':'{{ ["aa"] if (alert_entity_id == "alert2.test_t5z") else ["bb"] }}' },
+        { 'domain':'test', 'name':'t6', 'trigger': [{'trigger':'template','value_template': '{{ alert_entity_id == "alert2.test_t6z" }}'}] },
+        
     ]}}
     assert await async_setup_component(hass, DOMAIN, cfg)
     await hass.async_start()
     await hass.async_block_till_done()
+    service_calls.popNotifyEmpty('persistent_notification', 't4: turned on')
     assert service_calls.isEmpty()
     gad = hass.data[DOMAIN]
     t1 = gad.alerts['test']['t1']
@@ -5562,9 +5569,36 @@ async def test_entid_change(hass, service_calls):
     assert registry.async_get('alert2.test_t1')
     assert t1.entity_id == 'alert2.test_t1'
     registry.async_update_entity('alert2.test_t1', new_entity_id='alert2.test_t1z')
+    await hass.async_block_till_done()
+    assert t1.entity_id == 'alert2.test_t1z'
+    assert registry.async_get('alert2.test_t1z')
+    service_calls.popNotifyEmpty('persistent_notification', 't1: turned on')
 
+    registry.async_update_entity('alert2.test_t2', new_entity_id='alert2.test_t2z')
+    await asyncio.sleep(0.1)
+    await hass.async_block_till_done()
+    assert gad.alerts['test']['t2'].entity_id == 'alert2.test_t2z'
+    #_LOGGER.warning(service_calls.allCalls)
+    service_calls.popNotifyEmpty('persistent_notification', 't2: turned on')
 
+    registry.async_update_entity('alert2.test_t3', new_entity_id='alert2.test_t3z')
+    await hass.async_block_till_done()
+    service_calls.popNotifyEmpty('persistent_notification', 't3: turned on')
 
+    registry.async_update_entity('alert2.test_t4', new_entity_id='alert2.test_t4z')
+    await hass.async_block_till_done()
+    service_calls.popNotifyEmpty('persistent_notification', 't4: turned off')
+
+    assert gad.alerts['test']['t5'].name == 'bb'
+    registry.async_update_entity('alert2.test_t5', new_entity_id='alert2.test_t5z')
+    await hass.async_block_till_done()
+    assert service_calls.isEmpty()
+    assert gad.alerts['test']['t5'].name == 'aa'
+
+    registry.async_update_entity('alert2.test_t6', new_entity_id='alert2.test_t6z')
+    await hass.async_block_till_done()
+    service_calls.popNotifyEmpty('persistent_notification', 't6: fired')
+    
 
     
 async def skip_test_missing(hass, service_calls):
