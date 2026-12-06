@@ -5546,7 +5546,9 @@ async def test_notification_data(hass, service_calls):
     assert hass.states.get('alert2.test_t1').attributes['last_notified_data'] == { 'x': 3 }
 
 async def test_entid_change(hass, service_calls):
-    #await setAndWait(hass, "sensor.a", 'off')
+    await setAndWait(hass, "sensor.t6", 'off')
+    await setAndWait(hass, "sensor.t7", 'off')
+    await setAndWait(hass, "sensor.t8", 'off')
     cfg = { 'alert2' : { 'alerts': [
         { 'domain':'test', 'name':'t1', 'condition':'{{ alert_entity_id == "alert2.test_t1z" }}' },
         { 'domain':'test', 'name':'t2', 'condition':'on', 'delay_on_secs': '{{ 0 if (alert_entity_id == "alert2.test_t2z") else 5 }}' },
@@ -5554,7 +5556,9 @@ async def test_entid_change(hass, service_calls):
         { 'domain':'test', 'name':'t4', 'condition_on': True, 'condition_off':'{{ alert_entity_id == "alert2.test_t4z" }}' },
         { 'domain':'test', 'name':'t5', 'condition': 'off', 'friendly_name':'{{ "aa" if (alert_entity_id == "alert2.test_t5z") else "bb" }}' },
         #{ 'domain':'test', 'name':'{{genElem}}', 'condition': 'off', 'generator':'{{ ["aa"] if (alert_entity_id == "alert2.test_t5z") else ["bb"] }}' },
-        { 'domain':'test', 'name':'t6', 'trigger': [{'trigger':'template','value_template': '{{ alert_entity_id == "alert2.test_t6z" }}'}] },
+        { 'domain':'test', 'name':'t6', 'trigger': [{'trigger':'template','value_template': '{{ alert_entity_id == "alert2.test_t6z" and states("sensor.t6")|bool }}'}] },
+        { 'domain':'test', 'name':'t7', 'trigger_on': [{'trigger':'template','value_template': '{{ alert_entity_id == "alert2.test_t7z" and states("sensor.t7")|bool }}'}], 'manual_off': True },
+        { 'domain':'test', 'name':'t8', 'trigger_off': [{'trigger':'template','value_template': '{{ alert_entity_id == "alert2.test_t8z" and states("sensor.t8")|bool }}'}], 'manual_on': True, 'display_msg': '{{ alert_entity_id }}' },
         
     ]}}
     assert await async_setup_component(hass, DOMAIN, cfg)
@@ -5595,11 +5599,44 @@ async def test_entid_change(hass, service_calls):
     assert service_calls.isEmpty()
     assert gad.alerts['test']['t5'].name == 'aa'
 
+    # Flipping the sensor only works after entity id has changed
+    await setAndWait(hass, "sensor.t6", 'on')
+    assert service_calls.isEmpty()
+    await setAndWait(hass, "sensor.t6", 'off')
     registry.async_update_entity('alert2.test_t6', new_entity_id='alert2.test_t6z')
     await hass.async_block_till_done()
-    service_calls.popNotifyEmpty('persistent_notification', 't6: fired')
+    assert service_calls.isEmpty()
+    await setAndWait(hass, "sensor.t6", 'on')
+    service_calls.popNotifyEmpty('persistent_notification', 'Alert2 test_t6')
     
+    # Flipping the sensor only works after entity id has changed
+    await setAndWait(hass, "sensor.t7", 'on')
+    assert service_calls.isEmpty()
+    await setAndWait(hass, "sensor.t7", 'off')
+    registry.async_update_entity('alert2.test_t7', new_entity_id='alert2.test_t7z')
+    await hass.async_block_till_done()
+    assert service_calls.isEmpty()
+    await setAndWait(hass, "sensor.t7", 'on')
+    service_calls.popNotifyEmpty('persistent_notification', 'Alert2 test_t7')
 
+    await hass.services.async_call('alert2', 'manual_on', {'entity_id':'alert2.test_t8'})
+    await hass.async_block_till_done()
+    service_calls.popNotifyEmpty('persistent_notification', 't8: turned on')
+    msg = await hass.services.async_call('alert2','get_display_msg', { 'entity_id': 'alert2.test_t8' }, blocking=True, return_response=True)
+    assert msg == {'alert2.test_t8': 'alert2.test_t8'}
+    await setAndWait(hass, "sensor.t8", 'on')
+    assert service_calls.isEmpty()
+    await setAndWait(hass, "sensor.t8", 'off')
+    registry.async_update_entity('alert2.test_t8', new_entity_id='alert2.test_t8z')
+    await hass.async_block_till_done()
+    assert service_calls.isEmpty()
+    msg = await hass.services.async_call('alert2','get_display_msg', { 'entity_id': 'alert2.test_t8z' }, blocking=True, return_response=True)
+    assert msg == {'alert2.test_t8z': 'alert2.test_t8z'}
+    await setAndWait(hass, "sensor.t8", 'on')
+    service_calls.popNotifyEmpty('persistent_notification', 't8: turned off')
+
+
+    
     
 async def skip_test_missing(hass, service_calls):
     # Test how defaults can be overridden on a key-by-key basis
