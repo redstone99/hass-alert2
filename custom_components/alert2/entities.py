@@ -83,7 +83,6 @@ def notifierExists(hass, anotifier):
     return newNotifierExists(hass, anotifier) or (legacyNotifierExists(hass, anotifier) is not None)
 
 async def wrappedSendMsg(hass, notifier, args, reportFn):
-    #for count in range(4):
     _LOGGER.info(f'Start wrappedSendMsg: {args}')
     try:
         await hass.services.async_call('notify', 'send_message', args, blocking=True)
@@ -539,7 +538,7 @@ class Tracker:
         # entity_id is the entity who'se state change triggered the template update
         entity_id = event and event.data["entity_id"]
         _LOGGER.debug(f'{self.fullName} template result cb for entity_id={entity_id} parent_entity_id={self.parentEnt.entity_id}')
-        tentities = self.trackerInfo.listeners.get("entities", set())
+        #tentities = self.trackerInfo.listeners.get("entities", set())
         #_LOGGER.info(f'     ------- tracker _result_cb with entities = {tentities}')
         
         # componnents/template/template_entity.py does some simple cycle detetion, which makes sense

@@ -40,9 +40,6 @@ from aiohttp import web
 from typing import Any
 import pytest
 
-import pytest_homeassistant.components.recorder.common
-
-
 
 @pytest.fixture(autouse=True)
 def set_module_log_level(caplog):

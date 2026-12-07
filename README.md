@@ -646,6 +646,8 @@ And the `data` field may be a single template string evaluating to a dict.  So t
           name: foo
           data: "{{ { 'a': 2, 'b': 'foo' } }}"
 
+Also, each alert has an attribute, `last_notified_data`, which exposes the `data` field with all templates rendered, as of the most recent notification.  This can be useful for getting config information to the front-end for use in Lovelace cards.
+
 #### Notifier config
 
 The `notifier` parameter can take a variety of different values. The basic usage can specify a single notifier or list of notifiers, or an entity whose state is a list of notifiers:
@@ -1247,6 +1249,7 @@ Alert2 will fire events on the hass bus as follows:
 |---|---|---|
 | `alert2_create` | <pre>entity_id<br>domain<br>name</pre> | Fires when an alert is created. Also fires on reloading or updating an alert via the UI. |
 | `alert2_delete` | <pre>entity_id<br>domain<br>name</pre> | Fires when an alert is deleted. Also fires on reloading or updating an alert via the UI. |
+| `alert2_entityid_change` | <pre>entity_id<br>old_entity_id<br>domain<br>name</pre> | Fires when an alert's entity_id is modified. |
 | `alert2_alert_fire` | <pre>entity_id<br>domain<br>name</pre> | Fires when an event alert fires. |
 | `alert2_alert_on` | <pre>entity_id<br>domain<br>name</pre> | Fires when a condition alert turns on (starts firing). |
 | `alert2_alert_off` | <pre>entity_id<br>domain<br>name</pre> | Fires when an event alert turns off (stops firing). |

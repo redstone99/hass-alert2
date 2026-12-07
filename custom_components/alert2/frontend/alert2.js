@@ -1,7 +1,7 @@
 // VERSION is machine-read, so the following line must not be changed without also
 // changing alert2/binary_sensor.py::getUiVersion
-const VERSION = '1.23';
-const INTERNAL_VERSION = 170;
+const VERSION = '1.23.3';
+const INTERNAL_VERSION = 171;
 const VERSION_STR = `v${VERSION} (internal version ${INTERNAL_VERSION})`;
 console.log(`alert2.js ${VERSION_STR}. HA frontend version ${window.frontendVersion}`);
 
