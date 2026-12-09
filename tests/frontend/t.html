@@ -113,6 +113,7 @@
              alert2Tools = customElements.get('alert2-tools');
              jassert = alert2Tools.jassert;
              jasserteq = alert2Tools.jasserteq;
+             await startTest(doTestSemver);
              await startTest(doTest);
              await startTest(doTest2);
              await startTest(doTest3);
@@ -170,7 +171,7 @@
              let testDiv = document.querySelector('#testDiv');
              testStatusEl.innerHTML = `Test: Running ${afunc.name}...`;
              let newHass = {
-                 states: { 'binary_sensor.alert2_ha_startup_done' : { attributes: { manifest_version: 'v.a.b.c' } } },
+                 states: { 'binary_sensor.alert2_ha_startup_done' : { attributes: { manifest_version: 'v.a.b.c', js_version: 'xxx' } } },
                  connection: connection
              };
              if (withAO) {
@@ -619,6 +620,46 @@
              jassert(tEls[2].innerHTML.includes('alert.foo2'));
              jassert(ao.shadowRoot.querySelector('div#ackbar') == null);
              tEls = ao.shadowRoot.querySelectorAll('div#ackbar ~ hui-alert2-entity-row');
+             jasserteq(tEls.length, 0);
+         }
+         async function doTestSemver(ao, newHass) {
+             jasserteq(alert2Tools.compareSemver('1', '1'), 0);
+             jasserteq(alert2Tools.compareSemver('1.2', '1.1'), 1);
+             jasserteq(alert2Tools.compareSemver('1.1', '1.2'), -1);
+             jasserteq(alert2Tools.compareSemver('1.1', '1'), 1);
+             jasserteq(alert2Tools.compareSemver('1', '1.1'), -1);
+             jasserteq(alert2Tools.compareSemver('1', 'unknown'), null);
+             jasserteq(alert2Tools.compareSemver(null, '1'), null);
+             jasserteq(alert2Tools.compareSemver(null, null), null);
+             jasserteq(alert2Tools.compareSemver('0', '1'), -1);
+             jasserteq(alert2Tools.compareSemver('', '1'), -1);
+             jasserteq(alert2Tools.compareSemver('a', '1'), null);
+             jasserteq(alert2Tools.compareSemver('1', 'a'), null);
+             tEls = ao.shadowRoot.querySelectorAll('ha-alert.oldversion');
+             jasserteq(tEls.length, 1);
+             jassert(tEls[0].textContent.includes(`xxx vs ${alert2Tools.version}`));
+
+             newHass = cloneHass(newHass);
+             newHass.states['binary_sensor.alert2_ha_startup_done'].attributes.js_version = 'yyy';
+             await sleepMs(1200);
+             tEls = ao.shadowRoot.querySelectorAll('ha-alert.oldversion');
+             jasserteq(tEls.length, 1);
+             jassert(tEls[0].textContent.includes(`yyy vs ${alert2Tools.version}`));
+
+             newHass.states['binary_sensor.alert2_ha_startup_done'].attributes.js_version = '99.99';
+             await sleepMs(1200);
+             tEls = ao.shadowRoot.querySelectorAll('ha-alert.oldversion');
+             jasserteq(tEls.length, 1);
+             jassert(tEls[0].textContent.includes(`New Alert2 frontend`));
+
+             newHass.states['binary_sensor.alert2_ha_startup_done'].attributes.js_version = 'v0.1';
+             await sleepMs(1200);
+             tEls = ao.shadowRoot.querySelectorAll('ha-alert.oldversion');
+             jasserteq(tEls.length, 0);
+
+             newHass.states['binary_sensor.alert2_ha_startup_done'].attributes.js_version = alert2Tools.version;
+             await sleepMs(1200);
+             tEls = ao.shadowRoot.querySelectorAll('ha-alert.oldversion');
              jasserteq(tEls.length, 0);
          }
         </script>

@@ -1,7 +1,7 @@
 // VERSION is machine-read, so the following line must not be changed without also
 // changing alert2/binary_sensor.py::getUiVersion
-const VERSION = '1.23.3';
-const INTERNAL_VERSION = 171;
+const VERSION = '1.23.4';
+const INTERNAL_VERSION = 177;
 const VERSION_STR = `v${VERSION} (internal version ${INTERNAL_VERSION})`;
 console.log(`alert2.js ${VERSION_STR}. HA frontend version ${window.frontendVersion}`);
 
@@ -31,11 +31,48 @@ const LitElement = Object.getPrototypeOf(customElements.get("ha-panel-lovelace")
 const html = LitElement.prototype.html;
 const css = LitElement.prototype.css;
 
+
+function parseSemVar(v1) {
+    if (typeof(v1) != 'string') { return null; }
+    // Strip leading 'v' and ignore build metadata (+...)
+    const clean = (v) => v.replace(/^v/i, '').split('+')[0];
+    // Separate main version from pre-release tags
+    const [main1, pre1] = clean(v1).split('-');
+    const parts1 = main1.split('.').map(Number);
+    return parts1.every( (x)=> !isNaN(x) ) ? parts1 : null;
+}
+    
+// 1 if v1 > v2.  Or -1, or 0.  Or null if one is not a version number
+function compareSemver(v1, v2) {
+    const parts1 = parseSemVar(v1);
+    const parts2 = parseSemVar(v2);
+    if (parts1 == null || parts2 == null) { return null; }
+    const maxLen = Math.max(parts1.length, parts2.length);
+    for (let i = 0; i < maxLen; i++) {
+        const num1 = parts1[i] || 0;
+        const num2 = parts2[i] || 0;
+        if (num1 > num2) return 1;
+        if (num1 < num2) return -1;
+    }
+    return 0;
+}
+    
 function checkJsUpgradeAlert(hass) {
     let mObj = hass.states['binary_sensor.alert2_ha_startup_done'];
     if (!mObj) { return ''; } // this happens when HA is restarting
-    const serverJsVersion = Object.hasOwn(mObj.attributes, 'js_version') ? mObj.attributes.js_version : 'unknown';
-    return (serverJsVersion !== VERSION) ? html`<ha-alert class="oldversion" alert-type=${"warning"}>New Alert2 frontend version available.  Reload card (${serverJsVersion} vs ${VERSION})</ha-alert>` : '';
+    let serverJsVersion = 'unknown';
+    if (Object.hasOwn(mObj.attributes, 'js_version')) {
+        serverJsVersion = mObj.attributes.js_version;
+        const comp = compareSemver(serverJsVersion, VERSION);
+        if (comp > 0) {
+            return html`<ha-alert class="oldversion" alert-type=${"warning"}>New Alert2 frontend version available.  Reload card (${serverJsVersion} vs ${VERSION})</ha-alert>`;
+        } else if (comp < 0 || comp == 0) {
+            // Frontend version is newer than what server is aware of.  I think this happens if Alert2 upgrade changes the front-end but user hasn't yet restarted the server.
+            // Or when comp == 0 (common case), we're up to date.
+            return '';
+        } // else a version number didn't parse
+    } // else maybe we're starting up?
+    return html`<ha-alert class="oldversion" alert-type=${"warning"}>Server frontend version mismatch (${serverJsVersion} vs ${VERSION}).  Consider reloading card and/or restarting HA.</ha-alert>`;
 }
     
 // From
@@ -725,7 +762,7 @@ class Alert2Overview extends LitElement {
         }
         let manifestVersion = 'unknown';
         let mObj = this._hass.states['binary_sensor.alert2_ha_startup_done'];
-        if (Object.hasOwn(mObj.attributes, 'manifest_version')) {
+        if (mObj && Object.hasOwn(mObj.attributes, 'manifest_version')) {
             manifestVersion = mObj.attributes.manifest_version;
         }
         const versionHtml = this._showVersion ? html`<table class="tversions" cellspacing=0>
@@ -1726,7 +1763,7 @@ class MoreInfoAlert2 extends LitElement {
             }
         }
         if (this.hass && !haformLoadStarted) {
-            loadHaForm(this._hass).then( ()=>{ } );
+            loadHaForm(this.hass).then( ()=>{ } );
         }
         if (changedProps.size > 1) { return true; }
         if (changedProps.has('hass')) {
@@ -2525,6 +2562,7 @@ class Alert2Tools {
     static get jassertFailCount() { return jassertFailCount; }
     static incrJassertFailCount() { jassertFailCount += 1; }
     static get version() { return VERSION; }
+    static get compareSemver() { return compareSemver; }
 };
 
 let gDebounceMs = 750;
