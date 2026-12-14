@@ -85,6 +85,8 @@ CONFIG_SCHEMA = lambda config: config
 moduleLoadTime = dt.now()
 kNotifierStartupGraceSecs = 30  # Default value for notifier_startup_grace_secs
 kStartupWaitPollFactor = 10
+# Reports that arrive during a reload are held until it finishes; beyond this many, extra ones are dropped (and logged).
+kMaxReportsHeldDuringReload = 1000
 # Secs after startup to wait before purging the entity registry of alerts that no longer exist
 gGcDelaySecs = 10
 
@@ -499,6 +501,9 @@ class Alert2Data:
         self.haStarted = False
         self.delayedNotifierMgr = None
         self.isFirstInit = True
+        # While reload_service_handler runs, reports are held here and handled once the alerts are declared again.
+        self.reloadDepth = 0
+        self.reportsHeldDuringReload = []
         self.declEvMultiArr = [] # cumulative alert configs from all calls to alert.declareEventMulti
         self.uiMgr = None
         self.rawYamlBaseTopConfig = None # stores global settings not including the UI config
@@ -846,20 +851,36 @@ class Alert2Data:
         #
         # TODO - I think unload will generate an unavailable entity state.
         # would be nice to reload without doing that.
-        await self.unload_alerts()
-        _LOGGER.info('Lifecycle reload first removed all Alert2 alerts before reloading')
-        
-        conf = await self.component.async_prepare_reload(skip_reset=True)
-        # conf can be {} if there is no YAML entry for alert2. I forget when conf can be None
-        if conf is None or DOMAIN not in conf:
-            self._rawYamlConfig = {}
-        else:
-            self._rawYamlConfig = conf[DOMAIN]
-        await self.init1()
-        await self.init2()
-        # Redo prior calls to declareEventMulti() from other components
-        if self.declEvMultiArr:
-            await self.declareEventMulti(self.declEvMultiArr, isReload=True)
+        #
+        # A report that arrived between unloading and redeclaring would find no alert, auto-create a bare event
+        # alert, and that alert would then block the configured one ("Duplicate declaration") until the next
+        # reload. So hold reports until the alerts are declared again (see handle_report_int).
+        self.reloadDepth += 1
+        try:
+            await self.unload_alerts()
+            _LOGGER.info('Lifecycle reload first removed all Alert2 alerts before reloading')
+
+            conf = await self.component.async_prepare_reload(skip_reset=True)
+            # conf can be {} if there is no YAML entry for alert2. I forget when conf can be None
+            if conf is None or DOMAIN not in conf:
+                self._rawYamlConfig = {}
+            else:
+                self._rawYamlConfig = conf[DOMAIN]
+            await self.init1()
+            await self.init2()
+            # Redo prior calls to declareEventMulti() from other components
+            if self.declEvMultiArr:
+                await self.declareEventMulti(self.declEvMultiArr, isReload=True)
+        finally:
+            self.reloadDepth -= 1
+            if self.reloadDepth == 0:
+                held, self.reportsHeldDuringReload = self.reportsHeldDuringReload, []
+                for (evdata, tmsg) in held:
+                    try:
+                        await self.handle_report_int(evdata, tmsg)
+                    except Exception:
+                        # One bad report must not stop the rest, or hide an error from the reload itself.
+                        _LOGGER.exception(f'Error handling report {tmsg} held during reload: {evdata}')
         self.binarySensorDict['hastarted']._attr_extra_state_attributes['last_reload_time'] = dt.now()
         self.binarySensorDict['hastarted'].async_write_ha_state()
 
@@ -1284,6 +1305,13 @@ class Alert2Data:
         return await self.handle_report_int(ev.data, 'hass-event')
     async def handle_report_int(self, evdata, tmsg):
         self._hass.verify_event_loop_thread(f'checking in handle_report_int for {tmsg}')
+        if self.reloadDepth > 0:
+            if len(self.reportsHeldDuringReload) < kMaxReportsHeldDuringReload:
+                self.reportsHeldDuringReload.append((evdata, tmsg))
+            else:
+                _LOGGER.error(f'Dropping report {tmsg} received during reload: already holding '
+                              f'{kMaxReportsHeldDuringReload} reports: {evdata}')
+            return
 
         # Grrr, have to manually validate evdata because voluptuous mutates a dict while validating and
         # the evdata passed with a service call is immutable.

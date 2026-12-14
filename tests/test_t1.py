@@ -3204,6 +3204,98 @@ async def test_friendly_name(hass, service_calls):
     service_calls.popNotifySearch('persistent_notification', 'zoffz', 'zoffz: turned on')
     service_calls.popNotifyEmpty('persistent_notification', '^foo$')
     
+async def test_report_during_reload(hass, service_calls, monkeypatch):
+    # A report that arrives while a reload has unloaded the alerts must reach the reloaded, configured alert.
+    # It used to auto-create a bare event alert, which then blocked the configured one ("Duplicate declaration")
+    # until the next reload, dropping its settings (e.g. a null notifier on alert2_warning).
+    cfg = { 'alert2' : { 'tracked': [
+        { 'domain': 'test', 'name': 't90', 'friendly_name': 'friendly-t90' },
+        { 'domain': 'alert2', 'name': 'warning', 'friendly_name': 'friendly-warning' },
+    ]}}
+    assert await async_setup_component(hass, DOMAIN, cfg)
+    await hass.async_start()
+    await hass.async_block_till_done()
+    assert service_calls.isEmpty()
+
+    async def fake_cfg(thass):
+        # By now reload has unloaded every alert. Report through both paths: the event and the service.
+        hass.bus.async_fire('alert2_report', {'domain': 'test', 'name': 't90', 'message': 'ev-during-reload'})
+        await hass.services.async_call('alert2', 'report',
+                                       {'domain': 'alert2', 'name': 'warning', 'message': 'svc-during-reload'})
+        for _ in range(20):
+            await asyncio.sleep(0)
+        return cfg
+    with monkeypatch.context() as m:
+        m.setattr(conf_util, 'async_hass_config_yaml', fake_cfg)
+        await hass.services.async_call('alert2', 'reload', {})
+        await hass.async_block_till_done()
+    await asyncio.sleep(alert2.gGcDelaySecs + 0.1)
+    await hass.async_block_till_done()
+
+    msgs = [x[2]['message'] for x in service_calls.allCalls]
+    assert not [x for x in msgs if 'undeclared' in x or 'Duplicate' in x], msgs
+    assert hass.states.get('alert2.test_t90').attributes['friendly_name'] == 'friendly-t90'
+    assert hass.states.get('alert2.alert2_warning').attributes['friendly_name'] == 'friendly-warning'
+    # The held reports still fire, on the configured alerts, and nothing else does.
+    service_calls.popNotifySearch('persistent_notification', 'ev-during-reload', 'friendly-t90: ev-during-reload')
+    service_calls.popNotifySearch('persistent_notification', 'svc-during-reload', 'friendly-warning: svc-during-reload')
+    assert service_calls.isEmpty(), msgs
+
+async def test_report_during_reload_cap(hass, service_calls, monkeypatch, caplog):
+    # Beyond kMaxReportsHeldDuringReload, reports during a reload are dropped with an error in the log.
+    cfg = { 'alert2' : { 'tracked': [ { 'domain': 'test', 'name': 't91', 'friendly_name': 'friendly-t91' } ]}}
+    assert await async_setup_component(hass, DOMAIN, cfg)
+    await hass.async_start()
+    await hass.async_block_till_done()
+    monkeypatch.setattr(alert2, 'kMaxReportsHeldDuringReload', 1)
+
+    async def fake_cfg(thass):
+        await hass.services.async_call('alert2', 'report', {'domain': 'test', 'name': 't91', 'message': 'held-1'})
+        await hass.services.async_call('alert2', 'report', {'domain': 'test', 'name': 't91', 'message': 'dropped-2'})
+        return cfg
+    with monkeypatch.context() as m:
+        m.setattr(conf_util, 'async_hass_config_yaml', fake_cfg)
+        await hass.services.async_call('alert2', 'reload', {})
+        await hass.async_block_till_done()
+    await asyncio.sleep(alert2.gGcDelaySecs + 0.1)
+    await hass.async_block_till_done()
+
+    service_calls.popNotifyEmpty('persistent_notification', 'friendly-t91: held-1')
+    assert 'Dropping report service-call received during reload: already holding 1 reports' in caplog.text
+    assert 'dropped-2' in caplog.text
+    # After the reload, reports go straight through again.
+    await hass.services.async_call('alert2', 'report', {'domain': 'test', 'name': 't91', 'message': 'after'})
+    await hass.async_block_till_done()
+    service_calls.popNotifyEmpty('persistent_notification', 'friendly-t91: after')
+
+async def test_report_during_reload_error(hass, service_calls, monkeypatch, caplog):
+    # A held report that raises when replayed is logged, and the reports after it still go through.
+    cfg = { 'alert2' : { 'tracked': [ { 'domain': 'test', 'name': 't92', 'friendly_name': 'friendly-t92' } ]}}
+    assert await async_setup_component(hass, DOMAIN, cfg)
+    await hass.async_start()
+    await hass.async_block_till_done()
+    origRecord = a2Entities.EventAlert.record_event
+    async def record_event(self, message, extra_data=None):
+        if message == 'boom':
+            raise ValueError('boom while recording')
+        return await origRecord(self, message, extra_data=extra_data)
+    monkeypatch.setattr(a2Entities.EventAlert, 'record_event', record_event)
+
+    async def fake_cfg(thass):
+        await hass.services.async_call('alert2', 'report', {'domain': 'test', 'name': 't92', 'message': 'boom'})
+        await hass.services.async_call('alert2', 'report', {'domain': 'test', 'name': 't92', 'message': 'next'})
+        return cfg
+    with monkeypatch.context() as m:
+        m.setattr(conf_util, 'async_hass_config_yaml', fake_cfg)
+        await hass.services.async_call('alert2', 'reload', {})
+        await hass.async_block_till_done()
+    await asyncio.sleep(alert2.gGcDelaySecs + 0.1)
+    await hass.async_block_till_done()
+
+    assert 'Error handling report service-call held during reload' in caplog.text
+    assert 'boom while recording' in caplog.text
+    service_calls.popNotifyEmpty('persistent_notification', 'friendly-t92: next')
+
 async def test_reload(hass, service_calls, monkeypatch):
     cfg = { 'alert2' : { 'notifier_startup_grace_secs': 1.0,
                          'defaults': { 'summary_notifier': True, 'reminder_frequency_mins': 0.01}, 'alerts' : [
