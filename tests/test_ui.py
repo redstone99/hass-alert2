@@ -2496,3 +2496,19 @@ async def test_regex(hass, service_calls, hass_storage):
     entities = er.async_get(hass).entities
     _LOGGER.warning(list(entities.keys()))
     assert set(entities.keys()) == registeredEnts
+
+async def test_deleted_alert_refires_when_recreated(hass, service_calls, hass_client):
+    # A UI alert deleted while on, then created again with the same name, starts fresh.
+    (tpost, client, gad) = await startAndTpost(hass, service_calls, hass_client, { 'alert2': {} })
+    await setAndWait(hass, 'sensor.a', 'on')
+    rez = await tpost("/api/alert2/manageAlert", {'create': { 'domain':'d', 'name':'n1', 'condition':'sensor.a' } })
+    service_calls.popNotifyEmpty('persistent_notification', 'd.n1: turned on')
+    firstOn = hass.states.get('alert2.d_n1').attributes['last_on_time']
+
+    assert await tpost("/api/alert2/manageAlert", {'delete': { 'uiId': rez['uiId'] } }) == {}
+    assert service_calls.isEmpty()
+
+    await asyncio.sleep(0.1)
+    await tpost("/api/alert2/manageAlert", {'create': { 'domain':'d', 'name':'n1', 'condition':'sensor.a' } })
+    service_calls.popNotifyEmpty('persistent_notification', 'd.n1: turned on')
+    assert hass.states.get('alert2.d_n1').attributes['last_on_time'] > firstOn

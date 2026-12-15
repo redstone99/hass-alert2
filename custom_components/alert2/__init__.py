@@ -1009,6 +1009,8 @@ class Alert2Data:
             if not self.alerts[domain]:
                 del self.alerts[domain]
             _LOGGER.debug(f'Lifecycle undeclareAlert {ent.entity_id}')
+            if removeFromRegistry:
+                await ent.markDeleted()
             await self.component.async_remove_entity(ent.entity_id)
         elif domain in self.tracked and name in self.tracked[domain]:
             ent = self.tracked[domain][name]
@@ -1016,6 +1018,8 @@ class Alert2Data:
             if not self.tracked[domain]:
                 del self.tracked[domain]
             _LOGGER.debug(f'Lifecycle undeclareAlert {ent.entity_id}')
+            if removeFromRegistry:
+                await ent.markDeleted()
             await self.component.async_remove_entity(ent.entity_id)
         elif domain == GENERATOR_DOMAIN and name in self.generators:
             ent = self.generators[name]
