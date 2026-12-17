@@ -2199,8 +2199,12 @@ class ConditionAlert(AlertBase):
     async def markDeleted(self):
         await super().markDeleted()
         if self._used_persistent_notifier and self._persistent_notifier_grouping == PersistantNotificationHelper.CollapseAndDismiss:
-            await self.hass.services.async_call('persistent_notification', 'dismiss',
-                                                { 'notification_id': PersistantNotificationHelper.genNotificationId(self) })
+            try:
+                await self.hass.services.async_call('persistent_notification', 'dismiss',
+                                                    { 'notification_id': PersistantNotificationHelper.genNotificationId(self) })
+            except Exception:
+                # Don't stop undeclareAlert part way through removing the alert
+                _LOGGER.exception(f'{self.entity_id}: failed to dismiss notification while deleting alert')
     
     async def async_will_remove_from_hass(self) -> None:
         await super().async_will_remove_from_hass()

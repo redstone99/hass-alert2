@@ -5738,3 +5738,23 @@ async def test_generator_alert_keeps_snooze_not_ack_after_leaving(hass, service_
     service_calls.popNotifyEmpty('persistent_notification', 'test_x2: fired-x2')  # x1 fired too, but is snoozed
     assert hass.states.get('alert2.test_x1').attributes['notification_control'] == snoozedUntil
     assert hass.states.get('alert2.test_x2').attributes['last_ack_time'] is None
+
+async def test_failed_dismiss_still_removes_alert(hass, service_calls):
+    # If dismissing the notification fails, the generated alert is still fully removed.
+    await setAndWait(hass, "sensor.g", 'x1')
+    cfg = { 'alert2' : { 'alerts': [
+        { 'domain': 'test', 'name': '{{ genElem }}', 'generator_name': 'gr', 'generator': '{{ states("sensor.g") }}',
+          'condition': '{{ true }}', 'persistent_notifier_grouping': 'collapse_and_dismiss' },
+    ]}}
+    assert await async_setup_component(hass, "persistent_notification", {})
+    assert await async_setup_component(hass, DOMAIN, cfg)
+    await hass.async_start()
+    await hass.async_block_till_done()
+    service_calls.popNotifyEmpty('persistent_notification', 'test_x1: turned on')
+
+    # The dismiss call is not blocking, so it can only raise when it is made, e.g. if the service is missing.
+    hass.services.async_remove('persistent_notification', 'dismiss')
+
+    await setAndWait(hass, "sensor.g", '')
+    assert hass.states.get('alert2.test_x1') is None
+    assert 'test' not in hass.data[DOMAIN].alerts

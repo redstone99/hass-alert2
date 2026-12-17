@@ -627,6 +627,11 @@ class DisplayMsgSocketMgr:
         return subscriptionEntry
 
 
+def alertIdentity(acfg):
+    if 'generator' in acfg:
+        return (GENERATOR_DOMAIN, acfg.get('generator_name'))
+    return (acfg.get('domain'), acfg.get('name'))
+
 # Guess name, may be inaccurate
 def getAlertName(ainfo):
     if ainfo['ent']:
@@ -920,7 +925,8 @@ class UiMgr:
         self._store.async_delay_save(self._data_to_save, SAVE_DELAY)
         return { 'uiId': newInfo['uiId'] }
 
-    async def deleteAlertInt(self, uiId, verb):
+    # update: the same alert is being re-declared, so keep its registry entry and history.
+    async def deleteAlertInt(self, uiId, verb, update=False):
         if self.storeFatalErr:
             return {'error': f'UI data store failed to load. Preventing updates to avoid overwriting' }
         storeIdx = next((i for i, item in enumerate(self.storeData['alertInfos']) if (item['uiId'] == uiId)), -1)
@@ -935,7 +941,7 @@ class UiMgr:
         ent = self.alerts[listIdx]['ent']
         if ent is not None and not isinstance(ent, InternalAlertPlaceholder): # If alert was loaded
             _LOGGER.info('undeclaring alert')
-            rez = await self._alertData.undeclareAlert(ent.alDomain, ent.alName, doReport=False, removeFromRegistry=True)
+            rez = await self._alertData.undeclareAlert(ent.alDomain, ent.alName, doReport=False, removeFromRegistry=not update)
             if rez is not None:
                 errMsg = f'{gAssertMsg} in {verb}: uiId={uiId} domain={ent.alDomain} name={ent.alName} found in UI, but undeclareAlert failed'
                 _LOGGER.error(errMsg)
@@ -951,7 +957,9 @@ class UiMgr:
         if isinstance(preppedConfig, str):
             return { 'error': preppedConfig }
 
-        (storeIdx, listIdx, errMsg) = await self.deleteAlertInt(uiId, 'update')
+        # An edit that renames the alert deletes the old one.
+        sameAlert = alertIdentity(self.loadAlert(uiId)) == alertIdentity(acfg)
+        (storeIdx, listIdx, errMsg) = await self.deleteAlertInt(uiId, 'update', update=sameAlert)
         if errMsg:
             return {'error': errMsg}
         

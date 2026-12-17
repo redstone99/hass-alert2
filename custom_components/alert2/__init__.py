@@ -1009,6 +1009,7 @@ class Alert2Data:
             if not self.alerts[domain]:
                 del self.alerts[domain]
             _LOGGER.debug(f'Lifecycle undeclareAlert {ent.entity_id}')
+            # No async_write_ha_state needed: RestoreEntity reads extra_restore_state_data when the entity is removed.
             if removeFromRegistry:
                 await ent.markDeleted()
             await self.component.async_remove_entity(ent.entity_id)
@@ -1018,6 +1019,7 @@ class Alert2Data:
             if not self.tracked[domain]:
                 del self.tracked[domain]
             _LOGGER.debug(f'Lifecycle undeclareAlert {ent.entity_id}')
+            # No async_write_ha_state needed: RestoreEntity reads extra_restore_state_data when the entity is removed.
             if removeFromRegistry:
                 await ent.markDeleted()
             await self.component.async_remove_entity(ent.entity_id)
