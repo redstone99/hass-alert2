@@ -16,7 +16,9 @@ Domain constant: `alert2`. Alert entities live in `alert2.*`; generator entities
 The version lives in two places that must stay in sync: `version` in
 `custom_components/alert2/manifest.json` and `const VERSION = '...'` near the top of
 `custom_components/alert2/frontend/alert2.js` (machine-read by `binary_sensor.py::getUiVersion`,
-so keep that line's format). `alert2.js` also has an `INTERNAL_VERSION` counter.
+so keep that line's format).
+
+**Whenever you change `alert2.js`, increment `const INTERNAL_VERSION` near the top of that file**
 
 ## Commands
 

@@ -1,7 +1,7 @@
 // VERSION is machine-read, so the following line must not be changed without also
 // changing alert2/binary_sensor.py::getUiVersion
 const VERSION = '1.23.4';
-const INTERNAL_VERSION = 177;
+const INTERNAL_VERSION = 180;
 const VERSION_STR = `v${VERSION} (internal version ${INTERNAL_VERSION})`;
 console.log(`alert2.js ${VERSION_STR}. HA frontend version ${window.frontendVersion}`);
 
@@ -1502,6 +1502,22 @@ class RelativeTime extends LitElement {
     }
 }
 
+// Since HA 2026.12 (frontend PR #55853), custom state cards (custom_ui_state_card) are not given
+// hass.  So fall back to requesting HA's "hassApi" Lit context (which has callWS).  HA provides it
+// from the root <home-assistant> element (src/state/context-mixin.ts).
+function findHassApi(elem) {
+    let api = null;
+    // Same shape as @lit/context's ContextRequestEvent. Providers answer synchronously.
+    const ev = new Event('context-request', { bubbles: true, composed: true });
+    ev.context = 'hassApi';
+    ev.contextTarget = elem;
+    ev.subscribe = false;
+    ev.callback = (value) => { api = value; };
+    elem.dispatchEvent(ev);
+    // Possible alternative if the context is ever renamed: document.querySelector('home-assistant')?.hass
+    return api;
+}
+
 // Element to render the state of an alert
 class HaAlert2State extends LitElement {
     static properties = {
@@ -1513,6 +1529,8 @@ class HaAlert2State extends LitElement {
         this._ackInProgress = false;
         this._hass = null;
     }
+    // hass may be none, and so we call findHassApi, below.
+    // HA seems to be moving away from pass hass everywhere and instead only grabbing it when needed.
     set hass(ao) {
         this._hass = ao;
     }
@@ -1537,7 +1555,11 @@ class HaAlert2State extends LitElement {
         ev.stopPropagation();
         if (1) {
             try {
-                await this._hass.callWS({
+                const hass = this._hass || findHassApi(this);
+                if (!hass) {
+                    throw new Error('Alert2 could not find hass to call the ack service');
+                }
+                await hass.callWS({
                     type: "call_service",
                     domain: 'alert2',
                     service: isAck ? 'ack' : 'unack',
@@ -1683,6 +1705,10 @@ class HaAlert2State extends LitElement {
     `;
 }
 
+// State card named by the entity's custom_ui_state_card attribute.
+// hass may be undefined: since HA 2026.12 (frontend PR #55853), HA creates custom state cards with
+// only stateObj and inDialog.  That's ok: state-info gets what it needs from HA's Lit contexts, and
+// ha-alert2-state falls back to findHassApi() for Ack/Unack.
 class StateCardAlert2 extends LitElement {
     static properties = {
         hass: {attribute: false},
@@ -1711,7 +1737,7 @@ class StateCardAlert2 extends LitElement {
         <state-info
           .hass=${this.hass}
           .stateObj=${this.stateObj}
-          ?inDialog=${this.inDialog}
+          .inDialog=${this.inDialog}
         ></state-info>
         <ha-alert2-state
           .hass=${this.hass}
@@ -2165,11 +2191,11 @@ class MoreInfoAlert2 extends LitElement {
         // having this._currSelectorValue and _currSnoozeValue only change due to user input, not changes to hass.
         return html`
          <div class="container" >
-            <state-card-content
-              in-dialog
+            <state-card-alert2
+              .inDialog=${true}
               .stateObj=${stateObj}
               .hass=${this.hass}
-            ></state-card-content>
+            ></state-card-alert2>
             <div id="previousFirings" style="margin-top: 1em;">
                <div style="display: flex; margin-top: 2em; margin-bottom: 1em; align-items: center;">
                   <div class="title">Previous Firings (24 hrs)</div>
@@ -2391,10 +2417,10 @@ class MoreInfoAlert2Container extends LitElement {
         }
     }
     set stateObj(nobj) {
-        if (this.config) { this.config.innerElem.stateObj = stateObj; }
+        if (this.config) { this.config.innerElem.stateObj = nobj; }
     }
     set entry(nobj) {
-        if (this.config) { this.config.innerElem.entry = entry; }
+        if (this.config) { this.config.innerElem.entry = nobj; }
     }
     setConfig(config) {
         this.config = config;

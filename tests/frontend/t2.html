@@ -144,6 +144,7 @@
              jassert(await startTest(doTestSupersedeMgr));
              jassert(await startTest(doTestInternal));
              jassert(await startTest(doTestMoreInfo));
+             jassert(await startTest(doTestStateCardNoHass));
              jassert(await startTest(doTestAck));
              jassert(await startTest(doTestAnon));
              jassert(await startTest(doTestVersion));
@@ -2356,7 +2357,34 @@
              jassert(z.ao.shadowRoot.querySelector('div.alist div').textContent.trim().startsWith('No state updates found since'));
              //console.log(z.ao.shadowRoot.querySelector('div#actionsOnStatus').textContent.trim());
              jassert(z.ao.shadowRoot.querySelector('div#actionsOnStatus').textContent.trim().match('actions_on script running:\\s+true'));
+             // Ack/Unack in the state card needs hass (issue #87)
+             const stateCard = z.ao.shadowRoot.querySelector('state-card-alert2');
+             jassert(stateCard && stateCard.shadowRoot.querySelector('ha-alert2-state')._hass);
              z.ao.remove();
+         }
+
+         // HA 2026.12+ gives custom state cards no hass (issue #87), so Ack must get callWS
+         // from HA's "hassApi" context instead.
+         async function doTestStateCardNoHass() {
+             let calls = [];
+             const provider = (ev) => {
+                 if (ev.context !== 'hassApi') { return; }
+                 ev.stopPropagation();
+                 ev.callback({ callWS: async (msg) => { calls.push(msg); } });
+             };
+             testDiv.addEventListener('context-request', provider);
+             const card = document.createElement('state-card-alert2');
+             card.stateObj = createState('nn', 5000, null, 10000); // on and not acked
+             testDiv.appendChild(card);
+             await card.updateComplete;
+             const stateEl = card.shadowRoot.querySelector('ha-alert2-state');
+             await stateEl.updateComplete;
+             await clickWait(stateEl.shadowRoot.querySelector('ha-progress-button'));
+             jasserteq(calls.length, 1);
+             jasserteq(calls[0].service, 'ack');
+             jasserteq(calls[0].target.entity_id, 'alert2.d_nn');
+             card.remove();
+             testDiv.removeEventListener('context-request', provider);
          }
 
          async function doTestAck() {
