@@ -6,10 +6,17 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Alert2 is a Home Assistant custom integration (`custom_components/alert2`) that replaces the
 built-in `alert` integration with richer templating, event-based firing, dynamic generators,
-supersede/priority logic, and a companion web UI card (separate repo: `hass-alert2-ui`).
+supersede/priority logic, automation actions, and a companion web UI card. README.md provides
+extensive documentation on the high-level design, features and usage. Recipes.md provides
+additional usage examples. CONTRIBUTING.md and AI_POLICY.md set expectations for contributions
+(concise, readable code; all tests passing; PRs must attribute the AI tool used).
 
 Domain constant: `alert2`. Alert entities live in `alert2.*`; generator entities live in `sensor.*`.
-Current version is tracked in `custom_components/alert2/manifest.json`.
+
+The version lives in two places that must stay in sync: `version` in
+`custom_components/alert2/manifest.json` and `const VERSION = '...'` near the top of
+`custom_components/alert2/frontend/alert2.js` (machine-read by `binary_sensor.py::getUiVersion`,
+so keep that line's format). `alert2.js` also has an `INTERNAL_VERSION` counter.
 
 ## Commands
 
@@ -20,7 +27,7 @@ scripts/setup.sh
 # Manual dependency install
 pip install -r requirements.txt -r requirements_test.txt
 
-# Run the full test suite
+# Run the full test suite (config in pyproject.toml; testpaths = tests)
 pytest
 
 # Run a single test file
@@ -40,12 +47,39 @@ ruff check custom_components/alert2
 mypy custom_components/alert2
 ```
 
-There is no build step — this is a Python HA custom component, deployed by copying
-`custom_components/alert2/` into a Home Assistant `custom_components` directory (or via HACS).
-CI (`.github/workflows/validate.yml`) only runs HACS and hassfest manifest validation, not tests.
+There is no build step — this is a Python HA custom component plus a single hand-written JS file
+(`frontend/alert2.js`), deployed by copying `custom_components/alert2/` into a Home Assistant
+`custom_components` directory (or via HACS).
 
-To exercise the companion UI card's backend from this repo, run the dummy notify server:
-`JTEST_JS_DIR=/path/to/hass-alert2-ui pytest tests/dummy_server.py` (listens on port 50005).
+CI:
+- `.github/workflows/unittest.yml` — installs `requirements.txt` + `requirements_test.txt` on
+  Python 3.14 and runs `pytest`, on push to master, on PRs, and every 3 days (to catch HA
+  upstream breakage).
+- `.github/workflows/validate.yml` — HACS and hassfest manifest validation.
+
+Frontend tests (`tests/frontend/t.html`, `t2.html`) are not run by `pytest` or CI. They run in a
+web browser against a dummy HA server, so running them requires a browser:
+
+1. One-time, after each install or upgrade of `pytest-homeassistant`: the dummy server needs a
+   real HTTP server, so in `venv/lib/python3.*/site-packages/pytest_homeassistant/plugins.py`
+   change the decorator on `def disable_http_server` from `@pytest.fixture(autouse=True)` to
+   `@pytest.fixture(autouse=False)`. Without this the server fails at startup with an assertion
+   saying HTTP did not start. Reinstalling or upgrading the package undoes the change.
+2. Start the server (listens on port 50005 and runs until stopped with Ctrl-C; start it in the
+   background if you need to keep working):
+   ```bash
+   pytest --show-capture=no tests/dummy_server.py
+   ```
+3. Open http://localhost:50005/jtest/t.html and http://localhost:50005/jtest/t2.html in a
+   browser. Each page runs its tests on load; the `Test: ...` heading at the top ends with
+   `Test: All done` on success or `Test: Ended with errors` on failure. Failing assertions are
+   logged to the browser console (`assert failed ...`), so open the dev tools to see details.
+4. `t2.html` changes stored UI data on the server. If it reports `Server data not empty. Needs
+   restart`, stop the server and start it again before reloading the page.
+
+`dummy_server.py` serves `tests/frontend/` at `/jtest` and `custom_components/alert2/frontend/`
+at `/js`, bypasses auth, and exposes `POST /api/alert2test/tcheck` so pages can reset config, set
+entity states, and read UI store data.
 
 ## Architecture
 
@@ -67,6 +101,18 @@ notify platforms finish loading), installs an asyncio exception handler, and reg
 registry GC after a 10s delay. Alerts with `early_start=false` only start watching after
 `EVENT_HOMEASSISTANT_STARTED`.
 
+Other setup pieces:
+- `config_flow.py` — trivial single-instance config flow (no options).
+- `binary_sensor.py` — loaded automatically (no user YAML needed); creates
+  `binary_sensor.alert2_ha_startup_done`, whose attributes carry `start_time`,
+  `manifest_version` and `js_version` (the latter parsed from `alert2.js`).
+- `Alert2Data.setup_frontend()` — serves `frontend/` at `/alert2/frontend` and registers
+  `alert2.js?v=<manifest version>` as a Lovelace resource (storage mode), falling back to
+  `add_extra_js_url` in YAML mode. The card's UI code lives entirely in `frontend/alert2.js`.
+- Services are declared in `services.yaml` and registered in `init2()`: `reload`, `report`,
+  `notification_control`, `ack`, `unack`, `toggle_ack`, `manual_on`, `manual_off`, `ack_all`,
+  `get_display_msg`, `action_control`.
+
 ### Entity model (`entities.py`)
 
 Three alert entity types, all deriving from `AlertCommon(Entity)` → `AlertBase(AlertCommon,
@@ -77,7 +123,10 @@ RestoreEntity)`:
   "tracked" alert, fired only via the `report()` Python API (used for `alert2.error` etc.).
 - **`ConditionAlert`** — on/off state driven by `condition`, `threshold` (numeric hysteresis),
   or split `condition_on`/`condition_off`/`trigger_on`/`trigger_off`. Supports `supersedes`,
-  `delay_on_secs`, `done_notifier`, `done_message`, `reminder_message`.
+  `delay_on_secs`, `done_notifier`, `done_message`, `reminder_message`, and `actions_on` — an HA
+  script (`script.Script`, with `mode`/`max` options) run each time the alert starts firing,
+  controllable via the `alert2.action_control` service (`run`/`cancel`). `actions_on` needs async
+  validation, done in `config.async_validate_condition_alert()` after the voluptuous pass.
 - **`AlertGenerator(AlertCommon, SensorEntity)`** — wraps a Jinja2 `generator:` template that
   produces a list; for each element it incrementally creates/destroys child `EventAlert` or
   `ConditionAlert` entities (not recreated wholesale on every list change). Lives in `sensor.*`,
@@ -111,7 +160,8 @@ report() / trigger fires
 callers must do both. Both new entity-platform notifiers (`notify.send_message`, matched via
 entity registry) and legacy service-based notifiers are supported; `notifierExists()` checks both.
 `NotificationReason` enum: `Fire`, `ReminderOn`, `StopFiring`, `Summary`, `SnoozeEnded`,
-`ReminderToAck`. Reminder scheduling (`reminder_frequency_mins`, escalating intervals) is
+`ReminderToAck`. `last_tried_notify_time` is persisted in `extra_state_attributes` and restored
+across restarts alongside `last_notified_time`. Reminder scheduling (`reminder_frequency_mins`, escalating intervals) is
 centralized in `AlertBase.reminder_check()`, which cancels/reschedules on every state change,
 ack, snooze, or throttle transition.
 
@@ -157,14 +207,27 @@ long-running loops, `create_task` for one-shot work.
 
 ## Testing notes
 
-- Tests use `pytest-homeassistant-custom-component`; `conftest.py` provides the `service_calls`
-  fixture (a `CallCollector` that monkeypatches `ServiceRegistry.async_call` to intercept `notify.*`
-  calls) and an autouse `global_setup_teardown` fixture.
-- The `auto_check_empty_calls` fixture (used across tests) asserts no unprocessed notify calls
-  remain at test end — pop every expected notification via `service_calls.popNotify*`.
-- `alert2.gGcDelaySecs` is set to `0.1` in tests to speed up entity registry GC.
-- `test_t1.py` covers core alert types, generators, supersede, throttle, snooze, reload;
-  `test_ui.py` covers the REST/WebSocket UI layer.
+- Tests use `pytest-homeassistant` (the HA-published package; module `pytest_homeassistant`,
+  e.g. `from pytest_homeassistant.common import MockConfigEntry`) — not the older
+  `pytest-homeassistant-custom-component`. Its version tracks HA's, and `requirements_test.txt`
+  leaves it unpinned so it pulls a matching `homeassistant`.
+- `pyproject.toml` sets `asyncio_mode = "auto"` (plain `async def test_*`, no marker), puts the
+  repo root on `pythonpath`, and passes `-p no:respx` so HA can install its httpx alias before
+  respx is imported.
+- `conftest.py` provides the `service_calls` fixture (a `CallCollector` that monkeypatches
+  `ServiceRegistry.async_call` to record `notify.*` calls, then still forwards them), an autouse
+  `global_setup_teardown` fixture, and a `pytest_runtest_setup` hook that re-enables sockets for
+  localhost only. `JTESTDIR`, if set, is prepended to `sys.path` to load the integration from
+  another checkout.
+- `test_t1.py` and `test_ui.py` each define their own autouse `auto_check_empty_calls` (asserts no
+  unprocessed notify calls remain at test end — pop every expected notification via
+  `service_calls.popNotify*`) and `auto_enable_custom_integrations` fixtures. Tests that
+  deliberately raise uncaught exceptions must be added to `IGNORE_UNCAUGHT_EXCEPTIONS` there.
+- Both test files set `alert2.gGcDelaySecs = 0.1` to speed up entity registry GC; `test_ui.py`
+  also sets `ui.SAVE_DELAY = 0`.
+- `test_t1.py` covers core alert types, generators, supersede, throttle, snooze, reload, actions;
+  `test_ui.py` covers the REST/WebSocket UI layer. Frontend tests (`tests/frontend/t.html`,
+  `t2.html`) run in a browser via `dummy_server.py` — see Commands.
 
 ## External developer API
 

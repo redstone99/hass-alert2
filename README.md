@@ -1329,9 +1329,17 @@ To run the HA component tests:
     venv/bin/pip install --upgrade -r requirements.txt -r requirements_test.txt
     venv/bin/pytest
 
-To run the frontend tests:
+There are also two frontend tests that require a browser to run, and use dummy_server.py.  To run those tests:
 
-    venv/bin/pytest --show-capture=no tests/dummy_server.py
-    # view in browser:
-    #    http://localhost:50005/jtest/t.html
-    #    http://localhost:50005/jtest/t2.html
+1. pytest_homeassistant blocks tests from running an HTTP server. So first, in `venv/lib/python3.*/site-packages/pytest_homeassistant/plugins.py`, change the decorator on `def disable_http_server` from `@pytest.fixture(autouse=True)` to `@pytest.fixture(autouse=False)`. Reinstalling or upgrading `pytest-homeassistant` undoes this change, so redo it after each install.
+
+2. Start the dummy server. It listens on port 50005:
+
+        venv/bin/pytest --show-capture=no tests/dummy_server.py
+
+3. Open these pages in a browser. Each runs its tests when it loads:
+
+        http://localhost:50005/jtest/t.html
+        http://localhost:50005/jtest/t2.html
+
+    The heading at the top of each page ends with `Test: All done` if the tests pass, or `Test: Ended with errors` if any fail. Failing assertions are logged to the browser console, so open the developer tools to see details.
