@@ -2496,3 +2496,63 @@ async def test_regex(hass, service_calls, hass_storage):
     entities = er.async_get(hass).entities
     _LOGGER.warning(list(entities.keys()))
     assert set(entities.keys()) == registeredEnts
+
+async def test_deleted_alert_refires_when_recreated(hass, service_calls, hass_client):
+    # A UI alert deleted while on, then created again with the same name, starts fresh.
+    (tpost, client, gad) = await startAndTpost(hass, service_calls, hass_client, { 'alert2': {} })
+    await setAndWait(hass, 'sensor.a', 'on')
+    rez = await tpost("/api/alert2/manageAlert", {'create': { 'domain':'d', 'name':'n1', 'condition':'sensor.a' } })
+    service_calls.popNotifyEmpty('persistent_notification', 'd.n1: turned on')
+    firstOn = hass.states.get('alert2.d_n1').attributes['last_on_time']
+
+    assert await tpost("/api/alert2/manageAlert", {'delete': { 'uiId': rez['uiId'] } }) == {}
+    assert service_calls.isEmpty()
+
+    await asyncio.sleep(0.1)
+    await tpost("/api/alert2/manageAlert", {'create': { 'domain':'d', 'name':'n1', 'condition':'sensor.a' } })
+    service_calls.popNotifyEmpty('persistent_notification', 'd.n1: turned on')
+    assert hass.states.get('alert2.d_n1').attributes['last_on_time'] > firstOn
+
+async def test_edited_alert_keeps_history(hass, service_calls, hass_client):
+    # Editing a UI alert is not a delete: it keeps its history and does not notify again.
+    (tpost, client, gad) = await startAndTpost(hass, service_calls, hass_client, { 'alert2': {} })
+    await setAndWait(hass, 'sensor.a', 'on')
+    rez = await tpost("/api/alert2/manageAlert", {'create': { 'domain':'d', 'name':'n1', 'condition':'sensor.a' } })
+    service_calls.popNotifyEmpty('persistent_notification', 'd.n1: turned on')
+    firstOn = hass.states.get('alert2.d_n1').attributes['last_on_time']
+
+    assert await tpost("/api/alert2/manageAlert", {'update': { 'uiId': rez['uiId'], 'cfg': { 'domain':'d', 'name':'n1', 'condition':'sensor.a', 'delay_on_secs': '1' } } }) == {}
+    await hass.async_block_till_done()
+    assert service_calls.isEmpty()
+    assert hass.states.get('alert2.d_n1').attributes['last_on_time'] == firstOn
+
+async def test_edited_generator_keeps_history(hass, service_calls, hass_client):
+    # Editing a UI generator (here its generator template) does not make its generated alerts start fresh either.
+    (tpost, client, gad) = await startAndTpost(hass, service_calls, hass_client, { 'alert2': {} })
+    await setAndWait(hass, 'sensor.a', 'on')
+    gcfg = { 'domain':'d', 'name':'{{ genElem }}', 'generator_name':'g1', 'generator':'x1', 'condition':'sensor.a' }
+    rez = await tpost("/api/alert2/manageAlert", {'create': gcfg })
+    service_calls.popNotifyEmpty('persistent_notification', 'd_x1: turned on')
+    firstOn = hass.states.get('alert2.d_x1').attributes['last_on_time']
+
+    assert await tpost("/api/alert2/manageAlert", {'update': { 'uiId': rez['uiId'], 'cfg': { **gcfg, 'generator': '{{ ["x1"] }}' } } }) == {}
+    await hass.async_block_till_done()
+    assert service_calls.isEmpty()
+    assert hass.states.get('alert2.d_x1').attributes['last_on_time'] == firstOn
+
+async def test_renamed_alert_name_starts_fresh(hass, service_calls, hass_client):
+    # An edit that renames an alert deletes the old name, so a new alert with the old name starts fresh.
+    (tpost, client, gad) = await startAndTpost(hass, service_calls, hass_client, { 'alert2': {} })
+    await setAndWait(hass, 'sensor.a', 'on')
+    rez = await tpost("/api/alert2/manageAlert", {'create': { 'domain':'d', 'name':'n1', 'condition':'sensor.a' } })
+    service_calls.popNotifyEmpty('persistent_notification', 'd.n1: turned on')
+    firstOn = hass.states.get('alert2.d_n1').attributes['last_on_time']
+
+    assert await tpost("/api/alert2/manageAlert", {'update': { 'uiId': rez['uiId'], 'cfg': { 'domain':'d', 'name':'n2', 'condition':'sensor.a' } } }) == {}
+    service_calls.popNotifyEmpty('persistent_notification', 'd.n2: turned on')
+    assert hass.states.get('alert2.d_n1') is None
+
+    await asyncio.sleep(0.1)
+    await tpost("/api/alert2/manageAlert", {'create': { 'domain':'d', 'name':'n1', 'condition':'sensor.a' } })
+    service_calls.popNotifyEmpty('persistent_notification', 'd.n1: turned on')
+    assert hass.states.get('alert2.d_n1').attributes['last_on_time'] > firstOn

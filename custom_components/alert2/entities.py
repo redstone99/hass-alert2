@@ -1066,6 +1066,7 @@ class AlertBase(AlertCommon, RestoreEntity):
         self.config = config
         self.alDomain = config['domain']
         self.alName = config['name']
+        self.deleted = False
         self._attr_unique_id = f'd={self.alDomain}-n={self.alName}'
         # helpers/entity_platform::_async_add_entity may modify entity_id as necessary, since we're setting unique_id as well.
         # I think the way this works is that if _attr_unique_id is set, then that creates a persistent registry entry that stores the entity_id.  When an entity is created, if the unique_id already exists, it uses the entity_id from the registry. If the registry entry doesn't yet exist, then it does async_generate_entity_id()
@@ -1200,13 +1201,36 @@ class AlertBase(AlertCommon, RestoreEntity):
             cancel_task(DOMAIN, self.future_notification_info['task'])
             self.future_notification_info = None
 
+    # Saved with the entity's last state when it is deleted (not just reloaded), so that if
+    # an alert with the same name is created later it starts fresh. Only snooze/disable is kept.
+    @property
+    def extra_restore_state_data(self) -> ExtraStoredData | None:
+        return RestoredExtraData({ 'deleted': True }) if self.deleted else None
+
+    async def markDeleted(self):
+        self.deleted = True
+
+    def restoreNotificationControl(self, last_state):
+        val = last_state.attributes.get('notification_control')
+        if val:
+            if val in [ NOTIFICATIONS_DISABLED, NOTIFICATIONS_ENABLED ]:
+                self.notification_control = val
+            else:
+                self.notification_control = dt.parse_datetime(val)
+
+    async def stateToRestore(self):
+        extra = await self.async_get_last_extra_data()
+        if extra and extra.as_dict().get('deleted'):
+            return None
+        return await self.async_get_last_state()
+
     async def async_added_to_hass(self) -> None:
         """Restore extra state attributes on start-up."""
         await super().async_added_to_hass()
 
         # NOTE - RestoreEntity only saves state every 15 minutes (STATE_DUMP_INTERVAL)
         # So HA looses last 15min of alert firing information when it restarts.
-        last_state = await self.async_get_last_state()
+        last_state = await self.stateToRestore()
         if last_state:
             if 'last_notified_time' in last_state.attributes and last_state.attributes['last_notified_time']:
                 tdate = dt.parse_datetime(last_state.attributes['last_notified_time'])
@@ -1242,13 +1266,9 @@ class AlertBase(AlertCommon, RestoreEntity):
                 self.last_notified_data = last_state.attributes['last_notified_data']
             # If notification_control is set after startup but before async_added_to_hass
             # is called, then we'll overwrite it here.  TODO - improve this logic
-            if 'notification_control' in last_state.attributes:
-                val = last_state.attributes['notification_control']
-                if val:
-                    if val in [ NOTIFICATIONS_DISABLED, NOTIFICATIONS_ENABLED ]:
-                        self.notification_control = val
-                    else:
-                        self.notification_control = dt.parse_datetime(val)
+            self.restoreNotificationControl(last_state)
+        elif deletedState := await self.async_get_last_state():
+            self.restoreNotificationControl(deletedState)
         self.extraVariables.update({ 'alert_entity_id': self.entity_id })
         # child class calls addedToHassDone
         
@@ -2170,9 +2190,21 @@ class ConditionAlert(AlertBase):
     # State we'd like restored when HA restarts, but not expose as an attribute
     @property
     def extra_restore_state_data(self) -> ExtraStoredData | None:
+        if self.deleted:
+            return super().extra_restore_state_data
         return RestoredExtraData({
             'threshold_exceeded': self.threshold_exceeded.value,
         })
+
+    async def markDeleted(self):
+        await super().markDeleted()
+        if self._used_persistent_notifier and self._persistent_notifier_grouping == PersistantNotificationHelper.CollapseAndDismiss:
+            try:
+                await self.hass.services.async_call('persistent_notification', 'dismiss',
+                                                    { 'notification_id': PersistantNotificationHelper.genNotificationId(self) })
+            except Exception:
+                # Don't stop undeclareAlert part way through removing the alert
+                _LOGGER.exception(f'{self.entity_id}: failed to dismiss notification while deleting alert')
     
     async def async_will_remove_from_hass(self) -> None:
         await super().async_will_remove_from_hass()
@@ -2206,7 +2238,7 @@ class ConditionAlert(AlertBase):
         await super().async_added_to_hass()
         await self.lateInit()
         
-        last_state = await self.async_get_last_state()
+        last_state = await self.stateToRestore()
         if last_state:
             # First part of 'if' is just for migration I think
             if ('last_on_time' in last_state.attributes) and last_state.attributes['last_on_time']:

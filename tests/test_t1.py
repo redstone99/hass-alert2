@@ -5663,3 +5663,98 @@ async def skip_test_missing(hass, service_calls):
     #await setAndWait(hass, "sensor.a", 'on')
     #service_calls.popNotifySearch('persistent_notification', 't1', 't1: turned on', extraFields={ 'data': {'a':7}})
     #assert service_calls.isEmpty()
+
+async def test_generator_alert_refires_after_leaving(hass, service_calls):
+    # An id that leaves the generator list and later returns starts fresh, so it fires again.
+    await setAndWait(hass, "sensor.g", '')
+    cfg = { 'alert2' : { 'alerts': [
+        { 'domain': 'test', 'name': '{{ genElem }}', 'generator_name': 'gr', 'generator': '{{ states("sensor.g") }}',
+          'condition': '{{ true }}', 'message': 'fired-{{ genElem }}',
+          'persistent_notifier_grouping': 'collapse_and_dismiss' },
+    ]}}
+    assert await async_setup_component(hass, "persistent_notification", {})
+    assert await async_setup_component(hass, DOMAIN, cfg)
+    await hass.async_start()
+    await hass.async_block_till_done()
+    class FakeConn:
+        def send_message(self, msg):
+            self.msg = msg
+    def persistentNoteCount():
+        conn = FakeConn()
+        pn.websocket_get_notifications(hass, conn, { 'id': 1 })
+        return len(conn.msg['result'])
+
+    await setAndWait(hass, "sensor.g", 'x1')
+    service_calls.popNotifyEmpty('persistent_notification', 'test_x1: fired-x1')
+    firstOn = hass.states.get('alert2.test_x1').attributes['last_on_time']
+    assert persistentNoteCount() == 1
+
+    await setAndWait(hass, "sensor.g", '')
+    assert hass.states.get('alert2.test_x1') is None
+    assert service_calls.isEmpty()
+    assert persistentNoteCount() == 0
+
+    await asyncio.sleep(0.1)
+    await setAndWait(hass, "sensor.g", 'x1')
+    service_calls.popNotifyEmpty('persistent_notification', 'test_x1: fired-x1')
+    assert hass.states.get('alert2.test_x1').attributes['last_on_time'] > firstOn
+
+async def test_reload_keeps_on_alert_silent(hass, service_calls, monkeypatch):
+    await setAndWait(hass, 'sensor.c', 'on')
+    cfg = { 'alert2': { 'alerts': [ { 'domain': 'test', 'name': 'ra', 'condition': 'sensor.c' } ] } }
+    assert await async_setup_component(hass, DOMAIN, cfg)
+    await hass.async_start()
+    await hass.async_block_till_done()
+    service_calls.popNotifyEmpty('persistent_notification', 'test_ra: turned on')
+    lastOn = hass.states.get('alert2.test_ra').attributes['last_on_time']
+
+    await do_reload(cfg, hass, monkeypatch)
+    assert hass.states.get('alert2.test_ra').state == 'on'
+    assert hass.states.get('alert2.test_ra').attributes['last_on_time'] == lastOn
+    assert service_calls.isEmpty()
+
+async def test_generator_alert_keeps_snooze_not_ack_after_leaving(hass, service_calls):
+    # Starting fresh keeps a snooze (it belongs to the alert) but not an ack (it belongs to one firing).
+    await setAndWait(hass, "sensor.g", 'x1,x2')
+    cfg = { 'alert2' : { 'alerts': [
+        { 'domain': 'test', 'name': '{{ genElem }}', 'generator_name': 'gs', 'generator': '{{ states("sensor.g").split(",") if states("sensor.g") else [] }}',
+          'condition': '{{ true }}', 'message': 'fired-{{ genElem }}' },
+    ]}}
+    assert await async_setup_component(hass, DOMAIN, cfg)
+    await hass.async_start()
+    await hass.async_block_till_done()
+    service_calls.allCalls.clear()
+    now = rawdt.datetime.now(rawdt.timezone.utc)
+    await hass.services.async_call('alert2', 'notification_control',
+        { 'entity_id': 'alert2.test_x1', 'enable': True, 'snooze_until': now + rawdt.timedelta(hours=1) })
+    await hass.services.async_call('alert2', 'ack', { 'entity_id': 'alert2.test_x2' })
+    await hass.async_block_till_done()
+    snoozedUntil = hass.states.get('alert2.test_x1').attributes['notification_control']
+    assert hass.states.get('alert2.test_x2').attributes['last_ack_time'] is not None
+
+    await setAndWait(hass, "sensor.g", '')
+    await asyncio.sleep(0.1)
+    await setAndWait(hass, "sensor.g", 'x1,x2')
+    service_calls.popNotifyEmpty('persistent_notification', 'test_x2: fired-x2')  # x1 fired too, but is snoozed
+    assert hass.states.get('alert2.test_x1').attributes['notification_control'] == snoozedUntil
+    assert hass.states.get('alert2.test_x2').attributes['last_ack_time'] is None
+
+async def test_failed_dismiss_still_removes_alert(hass, service_calls):
+    # If dismissing the notification fails, the generated alert is still fully removed.
+    await setAndWait(hass, "sensor.g", 'x1')
+    cfg = { 'alert2' : { 'alerts': [
+        { 'domain': 'test', 'name': '{{ genElem }}', 'generator_name': 'gr', 'generator': '{{ states("sensor.g") }}',
+          'condition': '{{ true }}', 'persistent_notifier_grouping': 'collapse_and_dismiss' },
+    ]}}
+    assert await async_setup_component(hass, "persistent_notification", {})
+    assert await async_setup_component(hass, DOMAIN, cfg)
+    await hass.async_start()
+    await hass.async_block_till_done()
+    service_calls.popNotifyEmpty('persistent_notification', 'test_x1: turned on')
+
+    # The dismiss call is not blocking, so it can only raise when it is made, e.g. if the service is missing.
+    hass.services.async_remove('persistent_notification', 'dismiss')
+
+    await setAndWait(hass, "sensor.g", '')
+    assert hass.states.get('alert2.test_x1') is None
+    assert 'test' not in hass.data[DOMAIN].alerts
