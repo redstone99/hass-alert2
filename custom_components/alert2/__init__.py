@@ -61,6 +61,7 @@ from .util import (
     DOMAIN,
     GENERATOR_DOMAIN,
     EVENT_TYPE,
+    EVENT_ALERT2_RELOADED,
     JS_FILENAME,
     set_global_hass,
     get_global_hass,
@@ -862,6 +863,7 @@ class Alert2Data:
             await self.declareEventMulti(self.declEvMultiArr, isReload=True)
         self.binarySensorDict['hastarted']._attr_extra_state_attributes['last_reload_time'] = dt.now()
         self.binarySensorDict['hastarted'].async_write_ha_state()
+        self._hass.bus.async_fire(EVENT_ALERT2_RELOADED)
 
 
         

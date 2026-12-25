@@ -30,6 +30,9 @@ from custom_components.alert2.util import (     GENERATOR_DOMAIN,
                                                 EVENT_ALERT2_OFF,
                                                 EVENT_ALERT2_ACK,
                                                 EVENT_ALERT2_UNACK,
+                                                EVENT_ALERT2_ENABLED,
+                                                EVENT_ALERT2_DISABLED,
+                                                EVENT_ALERT2_RELOADED,
                                            )
 from custom_components.alert2.config import (     jProtectedTrigger)
 import homeassistant.const
@@ -3560,6 +3563,59 @@ async def test_ha_event(hass, service_calls):
     
 
     
+async def test_ha_event_enable_disable(hass, service_calls):
+    cfg = { 'alert2' : { 'alerts' : [ { 'domain': 'test', 'name': 't1', 'condition': 'off' } ],
+                         'tracked': [ { 'domain': 'test', 'name': 't2' } ] } }
+    assert await async_setup_component(hass, DOMAIN, cfg)
+    await hass.async_start()
+    await hass.async_block_till_done()
+    calls = []
+    # Also record the entity state seen by listeners, since they may use it to update statistics
+    def record(ev):
+        state = hass.states.get(ev.data['entity_id'])
+        calls.append((ev.event_type, dict(ev.data), state.attributes['notification_control']))
+    hass.bus.async_listen(EVENT_ALERT2_ENABLED, record)
+    hass.bus.async_listen(EVENT_ALERT2_DISABLED, record)
+
+    snooze_until = utcnow() + rawdt.timedelta(hours=1)
+    for name in ['t1', 't2']:
+        payload = { 'entity_id': f'alert2.test_{name}', 'domain': 'test', 'name': name }
+        async def control(**kwargs):
+            calls.clear()
+            await hass.services.async_call('alert2', 'notification_control',
+                                           { 'entity_id': payload['entity_id'], **kwargs })
+            await hass.async_block_till_done()
+        await control(enable=True)  # already enabled
+        assert calls == []
+        await control(enable=False)
+        assert calls == [(EVENT_ALERT2_DISABLED, payload, 'disabled')]
+        await control(enable=False)  # already disabled
+        assert calls == []
+        await control(enable=True)
+        assert calls == [(EVENT_ALERT2_ENABLED, payload, 'enabled')]
+        await control(enable=True, snooze_until=snooze_until)
+        assert calls == []
+        await control(enable=False)
+        assert calls == [(EVENT_ALERT2_DISABLED, payload, 'disabled')]
+        await control(enable=True, snooze_until=snooze_until)  # disabled -> snoozed
+        assert calls == [(EVENT_ALERT2_ENABLED, payload, snooze_until)]
+        await control(enable=True)  # snoozed -> enabled
+        assert calls == []
+
+async def test_ha_event_reloaded(hass, service_calls, monkeypatch):
+    def cfgFor(name):
+        return { 'alert2' : { 'alerts' : [ { 'domain': 'test', 'name': name, 'condition': 'off' } ] } }
+    reloads = []
+    # Record whether the newly loaded alert is available when the event fires
+    hass.bus.async_listen(EVENT_ALERT2_RELOADED,
+                          lambda ev: reloads.append((dict(ev.data), hass.states.get('alert2.test_t2') is not None)))
+    assert await async_setup_component(hass, DOMAIN, cfgFor('t1'))
+    await hass.async_start()
+    await hass.async_block_till_done()
+    assert reloads == []  # startup is not a reload
+    await do_reload(cfgFor('t2'), hass, monkeypatch)
+    assert reloads == [({}, True)]
+
 async def test_restore_on(hass, service_calls, hass_storage):
     # test that alert sends reminders if was on when HA restarts
     now = rawdt.datetime.now(rawdt.timezone.utc)

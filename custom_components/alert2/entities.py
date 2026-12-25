@@ -42,6 +42,8 @@ from .util import (
     EVENT_ALERT2_FIRE,
     EVENT_ALERT2_ACK,
     EVENT_ALERT2_UNACK,
+    EVENT_ALERT2_ENABLED,
+    EVENT_ALERT2_DISABLED,
     EVENT_ALERT2_ON,
     EVENT_ALERT2_OFF,
     PersistantNotificationHelper
@@ -1324,12 +1326,20 @@ class AlertBase(AlertCommon, RestoreEntity):
                 new_snooze = NOTIFICATIONS_ENABLED
         else:
             new_snooze = NOTIFICATIONS_DISABLED
+        was_disabled = self.notification_control == NOTIFICATIONS_DISABLED
+        is_disabled = new_snooze == NOTIFICATIONS_DISABLED
         self.notification_control = new_snooze
         now = dt.now()
         if do_ack:
             self.ack_int(now)
         self.async_write_ha_state()
         self.reminder_check(now)
+        if is_disabled != was_disabled:
+            self.hass.bus.async_fire(EVENT_ALERT2_DISABLED if is_disabled else EVENT_ALERT2_ENABLED,
+                                     { 'entity_id': self.entity_id,
+                                       'domain': self.alDomain,
+                                       'name': self.alName })
+        # else, only the snooze may have changed, which neither enables nor disables the alert
     async def async_action_control(self, operation: str) -> None:
         raise HomeAssistantError(f'Only condition alerts support actions')
     

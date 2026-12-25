@@ -1255,6 +1255,9 @@ Alert2 will fire events on the hass bus as follows:
 | `alert2_alert_off` | <pre>entity_id<br>domain<br>name</pre> | Fires when an event alert turns off (stops firing). |
 | `alert2_alert_ack` | <pre>entity_id<br>domain<br>name</pre> | Fires when an alert is acked. |
 | `alert2_alert_unack` | <pre>entity_id<br>domain<br>name</pre> | Fires when an alert is unacked. |
+| `alert2_enabled` | <pre>entity_id<br>domain<br>name</pre> | Fires when a disabled alert's notifications are enabled or snoozed, so that `notification_control` is no longer `disabled`. Does not fire when a snooze ends. |
+| `alert2_disabled` | <pre>entity_id<br>domain<br>name</pre> | Fires when an alert's notifications are disabled. Snoozing does not count as disabling. |
+| `alert2_reloaded` | | Fires when a reload of Alert2 completes. Alerts produced by a generator may be created shortly afterwards, each firing `alert2_create`. |
 
 Example of triggering an automation based on a condition alert turning on or off:
 
