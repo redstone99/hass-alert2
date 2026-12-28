@@ -30,7 +30,7 @@ from custom_components.alert2.util import (     GENERATOR_DOMAIN,
                                                 EVENT_ALERT2_OFF,
                                                 EVENT_ALERT2_ACK,
                                                 EVENT_ALERT2_UNACK,
-                                                EVENT_ALERT2_ENABLED,
+                                                EVENT_ALERT2_ENABLED_OR_SNOOZED,
                                                 EVENT_ALERT2_DISABLED,
                                                 EVENT_ALERT2_RELOADED,
                                            )
@@ -3574,7 +3574,7 @@ async def test_ha_event_enable_disable(hass, service_calls):
     def record(ev):
         state = hass.states.get(ev.data['entity_id'])
         calls.append((ev.event_type, dict(ev.data), state.attributes['notification_control']))
-    hass.bus.async_listen(EVENT_ALERT2_ENABLED, record)
+    hass.bus.async_listen(EVENT_ALERT2_ENABLED_OR_SNOOZED, record)
     hass.bus.async_listen(EVENT_ALERT2_DISABLED, record)
 
     snooze_until = utcnow() + rawdt.timedelta(hours=1)
@@ -3592,13 +3592,13 @@ async def test_ha_event_enable_disable(hass, service_calls):
         await control(enable=False)  # already disabled
         assert calls == []
         await control(enable=True)
-        assert calls == [(EVENT_ALERT2_ENABLED, payload, 'enabled')]
+        assert calls == [(EVENT_ALERT2_ENABLED_OR_SNOOZED, payload, 'enabled')]
         await control(enable=True, snooze_until=snooze_until)
         assert calls == []
         await control(enable=False)
         assert calls == [(EVENT_ALERT2_DISABLED, payload, 'disabled')]
         await control(enable=True, snooze_until=snooze_until)  # disabled -> snoozed
-        assert calls == [(EVENT_ALERT2_ENABLED, payload, snooze_until)]
+        assert calls == [(EVENT_ALERT2_ENABLED_OR_SNOOZED, payload, snooze_until)]
         await control(enable=True)  # snoozed -> enabled
         assert calls == []
 

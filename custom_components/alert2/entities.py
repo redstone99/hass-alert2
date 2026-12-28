@@ -42,7 +42,7 @@ from .util import (
     EVENT_ALERT2_FIRE,
     EVENT_ALERT2_ACK,
     EVENT_ALERT2_UNACK,
-    EVENT_ALERT2_ENABLED,
+    EVENT_ALERT2_ENABLED_OR_SNOOZED,
     EVENT_ALERT2_DISABLED,
     EVENT_ALERT2_ON,
     EVENT_ALERT2_OFF,
@@ -1335,7 +1335,7 @@ class AlertBase(AlertCommon, RestoreEntity):
         self.async_write_ha_state()
         self.reminder_check(now)
         if is_disabled != was_disabled:
-            self.hass.bus.async_fire(EVENT_ALERT2_DISABLED if is_disabled else EVENT_ALERT2_ENABLED,
+            self.hass.bus.async_fire(EVENT_ALERT2_DISABLED if is_disabled else EVENT_ALERT2_ENABLED_OR_SNOOZED,
                                      { 'entity_id': self.entity_id,
                                        'domain': self.alDomain,
                                        'name': self.alName })
