@@ -825,7 +825,7 @@ class Alert2Data:
             for name in names:
                 await self.undeclareAlert(domain, name)
         if self.entityIdMap:
-            repot(DOMAIN, 'error', f'{gAssertMsg} In unload_alerts, entityIdMap not empty after unloading alerts: {list(self.entityIdMap.keys())}')
+            report(DOMAIN, 'error', f'{gAssertMsg} In unload_alerts, entityIdMap not empty after unloading alerts: {list(self.entityIdMap.keys())}')
             self.entityIdMap = {}
         self.anonymous_generator_count = 0
         # then condition alerts
