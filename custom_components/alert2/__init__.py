@@ -845,7 +845,11 @@ class Alert2Data:
         # alerts. This is because the report() causes a default alert ot be
         # created and then when the generator tries to create the real one it
         # hits an error for trying to create a duplicate.
-        
+
+        # Read the YAML before unloading anything, so the old alerts keep handling reports while we wait on
+        # the disk. After that, don't yield to the event loop until the alerts are declared again (see
+        # test_reload_no_yield). The first use of a trigger or condition type still yields.
+        conf = await self.component.async_prepare_reload(skip_reset=True)
 
         # TODO - the order of unloading and reloading could matter if there are alerts firing and
         # some supersede others.
@@ -857,7 +861,6 @@ class Alert2Data:
         await self.unload_alerts()
         _LOGGER.info('Lifecycle reload first removed all Alert2 alerts before reloading')
         
-        conf = await self.component.async_prepare_reload(skip_reset=True)
         # conf can be {} if there is no YAML entry for alert2. I forget when conf can be None
         if conf is None or DOMAIN not in conf:
             self._rawYamlConfig = {}
