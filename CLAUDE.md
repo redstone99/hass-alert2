@@ -225,6 +225,8 @@ long-running loops, `create_task` for one-shot work.
   unprocessed notify calls remain at test end — pop every expected notification via
   `service_calls.popNotify*`) and `auto_enable_custom_integrations` fixtures. Tests that
   deliberately raise uncaught exceptions must be added to `IGNORE_UNCAUGHT_EXCEPTIONS` there.
+- In tests, follow the alert naming convention used by the existing tests: alert names are `t1`, `t2`,
+  etc. (e.g. `{ 'domain': 'test', 'name': 't1', ... }`), not descriptive or ad hoc names.
 - Both test files set `alert2.gGcDelaySecs = 0.1` to speed up entity registry GC; `test_ui.py`
   also sets `ui.SAVE_DELAY = 0`.
 - `test_t1.py` covers core alert types, generators, supersede, throttle, snooze, reload, actions;

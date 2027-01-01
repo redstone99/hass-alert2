@@ -827,11 +827,11 @@ class AlertGenerator(AlertCommon, SensorEntity):
         await super().async_will_remove_from_hass()
     async def noteWillRemoveFromHass(self):
         await super().noteWillRemoveFromHass()
-        await self.shutdown()
+        self.shutdown()
         for ent in self.idEntityMap.values():
             await self.alertData.undeclareAlert(ent.alDomain, ent.alName, removeFromRegistry=self._purgeRegistry) # destroys ent
         self.idEntityMap = {}
-    async def shutdown(self):
+    def shutdown(self):
         self.tracker.shutdown()
         self.tracker = None
 
@@ -1193,7 +1193,7 @@ class AlertBase(AlertCommon, RestoreEntity):
         # The subclass will call shutdown(), which will call the super().shutdown (i.e., us)
         # await self.shutdown()
         
-    async def shutdown(self):
+    def shutdown(self):
         if self.friendlyNameTracker:
             self.friendlyNameTracker.shutdown()
             self.friendlyNameTracker = None
@@ -1928,10 +1928,10 @@ class EventAlert(AlertBase):
         
     async def async_will_remove_from_hass(self) -> None:
         await super().async_will_remove_from_hass()
-        await self.shutdown()
+        self.shutdown()
         
-    async def shutdown(self):
-        await super().shutdown()
+    def shutdown(self):
+        super().shutdown()
         if self.triggerCond:
             self.triggerCond.shutdown()
             self.triggerCond = None
@@ -2116,7 +2116,7 @@ class ConditionAlert(AlertBase):
         if operation == 'cancel':
             await self.actions_on_script.async_stop()
         elif operation == 'run':
-            # run synchronously rather than fire off a task to run it
+            # run synchronously rather than fire off a task to run it (normally it runs in a separate task)
             await self.run_actions_on()
         else:
             msg = f'{gAssertMsg} action_control got unknown operation "{operation}"'
@@ -2186,10 +2186,10 @@ class ConditionAlert(AlertBase):
     
     async def async_will_remove_from_hass(self) -> None:
         await super().async_will_remove_from_hass()
-        await self.shutdown()
+        self.shutdown()
         
-    async def shutdown(self):
-        await super().shutdown()
+    def shutdown(self):
+        super().shutdown()
         if self.cond_true_task:
             cancel_task(DOMAIN, self.cond_true_task)
             self.cond_true_task = None
@@ -2207,7 +2207,14 @@ class ConditionAlert(AlertBase):
             self.delayOnSecsTracker.shutdown()
             self.delayOnSecsTracker = None
         if self.actions_on_script:
-            await self.actions_on_script.async_unload()
+            # action_on script probably stops quickly, but don't hold up
+            # shutdown in case it doesn't for some reason.  The reason is so
+            # that alert2 reload can avoid race conditions where an alert event
+            # (eg report) arrives between when an alert is unloaded and when it
+            # is reloaded again.
+            #
+            # Use alertData._hass because HA sets self.hass to None if the alert is disabled in the entity registry.
+            create_task(self.alertData._hass, DOMAIN, self.actions_on_script.async_unload())
             # Leave object cuz attributes use presence or absence.
             #self.actions_on_script = None
         

@@ -4600,6 +4600,29 @@ async def test_shutdown2(hass, service_calls):
     # Restore shutting down for next test
     set_shutting_down(False)
     
+async def test_shutdown_disabled_actions(hass, service_calls):
+    # HA sets hass to None on an entity that is disabled in the registry. An alert like that with actions_on
+    # must not stop shutdown from getting to the alerts after it.
+    await setAndWait(hass, 'sensor.a', 'off')
+    cfg = { 'alert2' : { 'alerts': [
+        { 'domain': 'test', 'name': 't1', 'condition': 'sensor.a', 'actions_on': { 'actions': [ { 'event': 'foo' } ] } },
+        { 'domain': 'test', 'name': 't2', 'condition': 'sensor.a' },
+    ]}}
+    er.async_get(hass).async_get_or_create('alert2', 'alert2', 'd=test-n=t1', suggested_object_id='test_t1',
+                                           disabled_by=er.RegistryEntryDisabler.USER)
+    assert await async_setup_component(hass, DOMAIN, cfg)
+    await hass.async_start()
+    await hass.async_block_till_done()
+    t1 = hass.data[DOMAIN].alerts['test']['t1']
+    t2 = hass.data[DOMAIN].alerts['test']['t2']
+    assert t1.hass is None # i.e., t1 is disabled
+    assert t2.condValTracker is not None
+
+    await hass.async_stop()
+    await hass.async_block_till_done()
+    assert t2.condValTracker is None
+    assert service_calls.isEmpty()
+
 async def test_done_notifier(hass, service_calls):
     def mock_service_foo(call):
         return None

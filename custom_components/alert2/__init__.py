@@ -797,19 +797,19 @@ class Alert2Data:
                 _LOGGER.info("Not registering Alert2 frontend")
                 pass  # no frontend, so fine if we don't load JS
     
-    async def shutdown_alerts(self):
+    def shutdown_alerts(self):
         for aName in list(self.generators.keys()):
-            await self.generators[aName].shutdown()
+            self.generators[aName].shutdown()
         # then event alerts
         for domain in list(self.tracked.keys()):
             names = list(self.tracked[domain].keys())
             for name in names:
-                await self.tracked[domain][name].shutdown()
+                self.tracked[domain][name].shutdown()
         # then condition alerts
         for domain in list(self.alerts.keys()):
             names = list(self.alerts[domain].keys())
             for name in names:
-                await self.alerts[domain][name].shutdown()
+                self.alerts[domain][name].shutdown()
     
     async def unload_alerts(self):
         for aName in list(self.generators.keys()):
@@ -1144,7 +1144,7 @@ class Alert2Data:
     #    self._hass.loop.call_soon_threadsafe(self.shutdown)
     async def shutdown(self, event):
         set_shutting_down(True)
-        await self.shutdown_alerts()
+        self.shutdown_alerts()
         if self.uiMgr:
             self.uiMgr.shutdown()
         for atask in global_tasks:
