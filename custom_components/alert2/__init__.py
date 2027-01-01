@@ -840,6 +840,13 @@ class Alert2Data:
     async def reload_service_handler(self, service_call) -> None:
         """Reload yaml entities."""
 
+        # open race condition: a report for a generated alert that arrives just
+        # after a reload can stop the generator from creating the rest of its
+        # alerts. This is because the report() causes a default alert ot be
+        # created and then when the generator tries to create the real one it
+        # hits an error for trying to create a duplicate.
+        
+
         # TODO - the order of unloading and reloading could matter if there are alerts firing and
         # some supersede others.
         
