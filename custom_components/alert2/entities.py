@@ -832,8 +832,9 @@ class AlertGenerator(AlertCommon, SensorEntity):
             await self.alertData.undeclareAlert(ent.alDomain, ent.alName, removeFromRegistry=self._purgeRegistry) # destroys ent
         self.idEntityMap = {}
     def shutdown(self):
-        self.tracker.shutdown()
-        self.tracker = None
+        if self.tracker: # HA may shut down during a reload, which then calls this again
+            self.tracker.shutdown()
+            self.tracker = None
 
     async def async_update(self):
         await super().async_update()

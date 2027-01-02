@@ -729,12 +729,12 @@ class UiMgr:
         self.displayMsgWsMgr = DisplayMsgSocketMgr(hass, alertData)
         
     async def startup(self):
-        # Store handles the case where there may be a write pending
-        self.storeData = None # reset in case load throw exception
-        try:
-            self.storeData = await self._store.async_load()
-        except Exception as ex:
-            return str(ex)
+        # On a reload, storeData is already current, and may hold edits that aren't saved yet
+        if self.storeData is None or self.storeFatalErr:
+            try:
+                self.storeData = await self._store.async_load()
+            except Exception as ex:
+                return str(ex)
         defaultData = { 'nextAlertUiId': 1,
                         'defaults': {},
                         'alertInfos': [],

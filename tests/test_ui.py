@@ -2496,3 +2496,28 @@ async def test_regex(hass, service_calls, hass_storage):
     entities = er.async_get(hass).entities
     _LOGGER.warning(list(entities.keys()))
     assert set(entities.keys()) == registeredEnts
+
+async def test_reload_before_save(hass, service_calls, hass_client, hass_storage, monkeypatch):
+    # A reload while an edit made in the UI still waits to be saved keeps the UI alerts.
+    monkeypatch.setattr(a2Ui, 'SAVE_DELAY', 10)
+    hass_storage['alert2.storage'] = { 'version': 2, 'minor_version': 1, 'key': 'alert2.storage', 'data': {
+        'nextAlertUiId': 2, 'defaults': {}, 'topLevelOptions': {}, 'oneTime': {},
+        'alertInfos': [ { 'uiId': 1, 'cfg': { 'domain': 'test', 'name': 't1', 'condition': 'off' } } ] } }
+    (tpost, client, gad) = await startAndTpost(hass, service_calls, hass_client, {'alert2': {}})
+    assert await gad.uiMgr.createAlert({ 'domain': 'test', 'name': 't2', 'condition': 'off' }) == { 'uiId': 2 }
+    await hass.async_block_till_done()
+    await do_reload({'alert2': {}}, hass, monkeypatch)
+    assert set(gad.alerts['test']) == { 't1', 't2' }
+    await hass.async_stop() # saves
+    alert2.set_shutting_down(False)
+    assert [ x['cfg']['name'] for x in hass_storage['alert2.storage']['data']['alertInfos'] ] == [ 't1', 't2' ]
+
+async def test_reload_bad_store(hass, service_calls, hass_client, hass_storage, monkeypatch):
+    # Each reload reports a UI store that can't be used, not only the first load.
+    hass_storage['alert2.storage'] = { 'version': 2, 'minor_version': 1, 'key': 'alert2.storage', 'data': { 'foo': 1 } }
+    assert await async_setup_component(hass, DOMAIN, {'alert2': {}})
+    await hass.async_start()
+    await hass.async_block_till_done()
+    service_calls.popNotifyEmpty('persistent_notification', 'UI loaded bad storage')
+    await do_reload({'alert2': {}}, hass, monkeypatch)
+    service_calls.popNotifyEmpty('persistent_notification', 'UI loaded bad storage')

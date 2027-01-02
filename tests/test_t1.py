@@ -3207,6 +3207,125 @@ async def test_friendly_name(hass, service_calls):
     service_calls.popNotifySearch('persistent_notification', 'zoffz', 'zoffz: turned on')
     service_calls.popNotifyEmpty('persistent_notification', '^foo$')
     
+async def test_report_during_reload(hass, service_calls, monkeypatch):
+    # Reload reads the config before it unloads anything, so a report that arrives meanwhile reaches the
+    # configured alert. It used to auto-create a bare event alert, which then blocked the configured one
+    # ("Duplicate declaration") until the next reload.
+    cfg = { 'alert2' : { 'tracked': [
+        { 'domain': 'test', 'name': 't1', 'friendly_name': 'friendly-t1' },
+        { 'domain': 'alert2', 'name': 'warning', 'friendly_name': 'friendly-warning' },
+    ]}}
+    assert await async_setup_component(hass, DOMAIN, cfg)
+    await hass.async_start()
+    await hass.async_block_till_done()
+    assert service_calls.isEmpty()
+
+    async def fake_cfg(thass):
+        # Report through both paths: the event and the service.
+        hass.bus.async_fire('alert2_report', {'domain': 'test', 'name': 't1', 'message': 'ev-during-reload'})
+        await hass.services.async_call('alert2', 'report',
+                                       {'domain': 'alert2', 'name': 'warning', 'message': 'svc-during-reload'})
+        for _ in range(20):
+            await asyncio.sleep(0)
+        return cfg
+    with monkeypatch.context() as m:
+        m.setattr(conf_util, 'async_hass_config_yaml', fake_cfg)
+        await hass.services.async_call('alert2', 'reload', {})
+        await hass.async_block_till_done()
+
+    service_calls.popNotifySearch('persistent_notification', 'ev-during-reload', '^friendly-t1: ev-during-reload')
+    service_calls.popNotifyEmpty('persistent_notification', '^friendly-warning: svc-during-reload')
+    assert hass.states.get('alert2.test_t1').attributes['friendly_name'] == 'friendly-t1'
+    assert hass.states.get('alert2.alert2_warning').attributes['friendly_name'] == 'friendly-warning'
+
+async def test_reload_no_yield(hass, service_calls, monkeypatch, hass_storage):
+    # Between unloading the alerts and declaring them again, reload must not yield to the event loop:
+    # a report handled in between would find no alert.
+    hass_storage['alert2.storage'] = { 'version': 2, 'minor_version': 1, 'key': 'alert2.storage', 'data': {
+        'nextAlertUiId': 2, 'defaults': {}, 'topLevelOptions': {}, 'oneTime': {},
+        'alertInfos': [ { 'uiId': 1, 'cfg': { 'domain': 'test', 'name': 't1', 'condition': 'off' } } ] } }
+    await setAndWait(hass, 'sensor.a', 'off')
+    cfg = { 'alert2' : { 'tracked': [ { 'domain': 'test', 'name': 't2' } ], 'alerts': [
+        { 'domain': 'test', 'name': 't3', 'condition': 'off' },
+        { 'domain': 'test', 'name': 't4', 'trigger': [{'trigger':'state','entity_id':'sensor.zz'}] },
+        { 'domain': 'test', 'name': '{{ genElem }}', 'generator_name': 'g1', 'generator': [ 't5' ], 'condition': 'off' },
+        { 'domain': 'test', 'name': 't6', 'condition': 'sensor.a', 'actions_on': {
+            'actions': [ { 'wait_template': "{{ is_state('sensor.a', 'done') }}" } ] } },
+    ]}}
+    assert await async_setup_component(hass, DOMAIN, cfg)
+    await hass.async_start()
+    await hass.async_block_till_done()
+    assert service_calls.isEmpty()
+    gad = hass.data[DOMAIN]
+    assert 't1' in gad.alerts['test']
+
+    # Stopping an action that is still running must not hold up the reload either
+    hass.states.async_set('sensor.a', 'on')
+    await asyncio.sleep(0.05)
+    script = gad.alerts['test']['t6'].actions_on_script
+    assert script.is_running
+    service_calls.popNotifyEmpty('persistent_notification', 'test_t6: turned on')
+    hass.states.async_set('sensor.a', 'off')
+
+    # Reload shouldn't read the UI store. If it does, yield as a read from the disk would.
+    origLoad = gad.uiMgr._store.async_load
+    async def async_load():
+        await asyncio.sleep(0)
+        return await origLoad()
+    monkeypatch.setattr(gad.uiMgr._store, 'async_load', async_load)
+
+    events = []
+    origUnload = gad.unload_alerts
+    origProcessConfig = gad.processConfig
+    async def unload_alerts():
+        hass.loop.call_soon(events.append, 'event loop ran')
+        await origUnload()
+    async def processConfig():
+        await origProcessConfig()
+        events.append('alerts declared')
+    monkeypatch.setattr(gad, 'unload_alerts', unload_alerts)
+    monkeypatch.setattr(gad, 'processConfig', processConfig)
+    await do_reload(cfg, hass, monkeypatch)
+    assert events == ['alerts declared', 'event loop ran']
+    assert set(gad.alerts['test']) == { 't1', 't3', 't5', 't6' }
+    assert set(gad.tracked['test']) == { 't2', 't4' }
+    assert not script.is_running
+    service_calls.popNotifyEmpty('persistent_notification', 'test_t6: turned off')
+
+async def test_reload_bad_config(hass, service_calls, monkeypatch):
+    # A reload whose config can't be read leaves the old alerts in place.
+    cfg = { 'alert2' : { 'tracked': [ { 'domain': 'test', 'name': 't1', 'friendly_name': 'friendly-t1' } ]}}
+    assert await async_setup_component(hass, DOMAIN, cfg)
+    await hass.async_start()
+    await hass.async_block_till_done()
+
+    async def fake_cfg(thass):
+        raise HomeAssistantError('bad yaml')
+    with monkeypatch.context() as m:
+        m.setattr(conf_util, 'async_hass_config_yaml', fake_cfg)
+        with pytest.raises(HomeAssistantError, match='bad yaml'):
+            await hass.services.async_call('alert2', 'reload', {}, blocking=True)
+    await hass.services.async_call('alert2', 'report', {'domain': 'test', 'name': 't1', 'message': 'after'})
+    await hass.async_block_till_done()
+    service_calls.popNotifyEmpty('persistent_notification', '^friendly-t1: after')
+
+async def test_shutdown_during_reload(hass, service_calls, monkeypatch):
+    # HA stops while reload reads the config. Reload then shuts down the generator a second time.
+    cfg = { 'alert2' : { 'alerts': [
+        { 'domain': 'test', 'name': '{{ genElem }}', 'generator_name': 'g1', 'generator': [ 't1' ], 'condition': 'off' } ]}}
+    assert await async_setup_component(hass, DOMAIN, cfg)
+    await hass.async_start()
+    await hass.async_block_till_done()
+
+    async def fake_cfg(thass):
+        hass.data[DOMAIN].shutdown_alerts()
+        return cfg
+    with monkeypatch.context() as m:
+        m.setattr(conf_util, 'async_hass_config_yaml', fake_cfg)
+        await hass.services.async_call('alert2', 'reload', {}, blocking=True)
+        await hass.async_block_till_done()
+    assert service_calls.isEmpty()
+
 async def test_reload(hass, service_calls, monkeypatch):
     cfg = { 'alert2' : { 'notifier_startup_grace_secs': 1.0,
                          'defaults': { 'summary_notifier': True, 'reminder_frequency_mins': 0.01}, 'alerts' : [
